@@ -1,0 +1,6 @@
+{
+  "name": "DOCVEXA",
+  "description": "Read. Manage. Organize. Create. Offline-first document reader, EPUB bookshelf, Office viewer, and PDF studio.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

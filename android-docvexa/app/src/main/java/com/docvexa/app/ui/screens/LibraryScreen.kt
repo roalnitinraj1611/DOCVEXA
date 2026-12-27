@@ -1,0 +1,331 @@
+package com.docvexa.app.ui.screens
+
+import android.content.Intent
+import android.net.Uri
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
+import androidx.compose.foundation.lazy.grid.items
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.*
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import com.docvexa.app.data.local.DocumentEntity
+import com.docvexa.app.ui.viewmodel.DocvexaViewModel
+
+private val categories = listOf("all", "pdf", "epub", "word", "excel", "ppt", "image", "text", "favorites")
+private val sortModes = listOf("recent" to "Recent", "name" to "Name", "size" to "Size", "date" to "Date")
+
+@Composable
+fun LibraryScreen(
+    viewModel: DocvexaViewModel,
+    onOpenDoc: (Long) -> Unit
+) {
+    val context = LocalContext.current
+    val docs by viewModel.documents.collectAsState()
+    val settings by viewModel.settings.collectAsState()
+    val scanState by viewModel.scanState.collectAsState()
+
+    var query by remember { mutableStateOf("") }
+    var selectedCategory by remember { mutableStateOf("all") }
+    var sortBy by remember { mutableStateOf(settings.defaultSort) }
+    var infoDoc by remember { mutableStateOf<DocumentEntity?>(null) }
+    var renameDoc by remember { mutableStateOf<DocumentEntity?>(null) }
+    var renameDraft by remember { mutableStateOf("") }
+
+    val folderPicker = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocumentTree()
+    ) { uri ->
+        if (uri != null) viewModel.scanFolder(uri)
+    }
+
+    val filtered = remember(docs, query, selectedCategory, sortBy) {
+        val base = docs.filter { doc ->
+            val matchCat = when (selectedCategory) {
+                "all" -> true
+                "favorites" -> doc.isFavorite
+                else -> doc.category == selectedCategory
+            }
+            val matchQuery = query.isBlank() ||
+                doc.title.contains(query, ignoreCase = true) ||
+                doc.extension.contains(query, ignoreCase = true)
+            matchCat && matchQuery
+        }
+        when (sortBy) {
+            "name" -> base.sortedBy { it.title.lowercase() }
+            "size" -> base.sortedByDescending { it.sizeBytes }
+            "date" -> base.sortedByDescending { it.modifiedAt }
+            else -> base.sortedByDescending { it.lastOpenedAt ?: it.addedAt }
+        }
+    }
+
+    fun shareDocument(doc: DocumentEntity) {
+        runCatching {
+            val intent = Intent(Intent.ACTION_SEND).apply {
+                type = doc.mimeType
+                putExtra(Intent.EXTRA_STREAM, Uri.parse(doc.uri))
+                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            }
+            context.startActivity(Intent.createChooser(intent, "Share ${doc.title}"))
+        }
+    }
+
+    Column(
+        modifier = Modifier.fillMaxSize().padding(horizontal = 20.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp)
+    ) {
+        Spacer(Modifier.height(8.dp))
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween
+        ) {
+            Column {
+                Text("Library", style = MaterialTheme.typography.headlineLarge)
+                Text(
+                    "${filtered.size} items · Local SAF storage",
+                    style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                IconButton(onClick = { viewModel.setGridView(!settings.libraryGridView) }) {
+                    Icon(
+                        if (settings.libraryGridView) Icons.Rounded.ViewList else Icons.Rounded.GridView,
+                        contentDescription = "Toggle layout"
+                    )
+                }
+                Button(
+                    onClick = { folderPicker.launch(null) },
+                    shape = RoundedCornerShape(14.dp)
+                ) {
+                    Icon(Icons.Rounded.FolderOpen, contentDescription = null)
+                    Spacer(Modifier.width(6.dp))
+                    Text("Scan")
+                }
+            }
+        }
+
+        if (scanState.isScanning) {
+            LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+            Text(
+                "Scanning (${scanState.count}): ${scanState.lastFile}",
+                style = MaterialTheme.typography.labelMedium,
+                color = MaterialTheme.colorScheme.primary
+            )
+        } else if (scanState.message != null) {
+            Text(
+                scanState.message ?: "",
+                style = MaterialTheme.typography.labelMedium,
+                color = MaterialTheme.colorScheme.primary
+            )
+        }
+
+        OutlinedTextField(
+            value = query,
+            onValueChange = { query = it },
+            placeholder = { Text("Search title or format...") },
+            singleLine = true,
+            leadingIcon = { Icon(Icons.Rounded.Search, contentDescription = null) },
+            shape = RoundedCornerShape(16.dp),
+            modifier = Modifier.fillMaxWidth()
+        )
+
+        Row(
+            modifier = Modifier.horizontalScroll(rememberScrollState()),
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            categories.forEach { cat ->
+                FilterChip(
+                    selected = selectedCategory == cat,
+                    onClick = { selectedCategory = cat },
+                    label = { Text(cat.replaceFirstChar { it.uppercase() }) }
+                )
+            }
+        }
+
+        // Sort bar
+        Row(
+            modifier = Modifier.horizontalScroll(rememberScrollState()),
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Text("Sort:", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            sortModes.forEach { (key, label) ->
+                TextButton(
+                    onClick = {
+                        sortBy = key
+                        viewModel.setDefaultSort(key)
+                    }
+                ) {
+                    Text(
+                        label,
+                        color = if (sortBy == key) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+            }
+        }
+
+        if (filtered.isEmpty()) {
+            Surface(
+                shape = RoundedCornerShape(18.dp),
+                color = MaterialTheme.colorScheme.surface,
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Column(Modifier.padding(24.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text("No documents found", style = MaterialTheme.typography.titleMedium)
+                    Text(
+                        "Tap Scan to select a folder using Android Storage Access Framework. Only supported files are indexed; originals stay safely untouched.",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+            }
+        } else if (settings.libraryGridView) {
+            LazyVerticalGrid(
+                columns = GridCells.Fixed(2),
+                verticalArrangement = Arrangement.spacedBy(10.dp),
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                contentPadding = PaddingValues(bottom = 20.dp),
+                modifier = Modifier.weight(1f)
+            ) {
+                items(filtered, key = { it.id }) { doc ->
+                    Surface(
+                        shape = RoundedCornerShape(16.dp),
+                        color = MaterialTheme.colorScheme.surface,
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
+                        modifier = Modifier.fillMaxWidth().clickable { onOpenDoc(doc.id) }
+                    ) {
+                        Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                                Text(doc.extension.uppercase(), style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.primary)
+                                Icon(
+                                    if (doc.isFavorite) Icons.Rounded.Star else Icons.Rounded.StarOutline,
+                                    contentDescription = null,
+                                    tint = if (doc.isFavorite) MaterialTheme.colorScheme.secondary else MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier.size(18.dp).clickable { viewModel.toggleFavorite(doc) }
+                                )
+                            }
+                            Text(doc.title, style = MaterialTheme.typography.titleMedium, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                            Text("${doc.pageCount}p · ${formatBytes(doc.sizeBytes)}", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        }
+                    }
+                }
+            }
+        } else {
+            LazyColumn(
+                modifier = Modifier.weight(1f),
+                verticalArrangement = Arrangement.spacedBy(10.dp),
+                contentPadding = PaddingValues(bottom = 20.dp)
+            ) {
+                items(filtered, key = { it.id }) { doc ->
+                    Surface(
+                        shape = RoundedCornerShape(16.dp),
+                        color = MaterialTheme.colorScheme.surface,
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
+                        modifier = Modifier.fillMaxWidth().clickable { onOpenDoc(doc.id) }
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(14.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Column(Modifier.weight(1f)) {
+                                Text(doc.title, style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                Text(
+                                    "${doc.extension.uppercase()} · ${doc.pageCount}p · ${formatBytes(doc.sizeBytes)}",
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                            IconButton(onClick = { viewModel.toggleFavorite(doc) }) {
+                                Icon(
+                                    if (doc.isFavorite) Icons.Rounded.Star else Icons.Rounded.StarOutline,
+                                    contentDescription = "Favorite",
+                                    tint = if (doc.isFavorite) MaterialTheme.colorScheme.secondary else MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                            IconButton(onClick = { infoDoc = doc }) {
+                                Icon(Icons.Rounded.MoreVert, contentDescription = "Options")
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    // Document info & actions dialog
+    infoDoc?.let { doc ->
+        AlertDialog(
+            onDismissRequest = { infoDoc = null },
+            title = { Text(doc.title, maxLines = 2, overflow = TextOverflow.Ellipsis) },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Text("File: ${doc.fileName}", style = MaterialTheme.typography.bodyMedium)
+                    Text("Format: ${doc.extension.uppercase()} (${doc.category})", style = MaterialTheme.typography.bodyMedium)
+                    Text("Size: ${formatBytes(doc.sizeBytes)} · Pages: ${doc.pageCount}", style = MaterialTheme.typography.bodyMedium)
+                    Text("Opened: ${doc.openCount} times", style = MaterialTheme.typography.bodyMedium)
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    val target = doc
+                    infoDoc = null
+                    shareDocument(target)
+                }) { Text("Share") }
+            },
+            dismissButton = {
+                Row {
+                    TextButton(onClick = {
+                        renameDoc = doc
+                        renameDraft = doc.title
+                        infoDoc = null
+                    }) { Text("Rename") }
+                    TextButton(onClick = {
+                        viewModel.deleteDocument(doc)
+                        infoDoc = null
+                    }) { Text("Remove", color = MaterialTheme.colorScheme.error) }
+                }
+            }
+        )
+    }
+
+    renameDoc?.let { doc ->
+        AlertDialog(
+            onDismissRequest = { renameDoc = null },
+            title = { Text("Rename Title") },
+            text = {
+                OutlinedTextField(
+                    value = renameDraft,
+                    onValueChange = { renameDraft = it },
+                    singleLine = true,
+                    label = { Text("Display title") }
+                )
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    viewModel.renameDocument(doc, renameDraft)
+                    renameDoc = null
+                }) { Text("Save") }
+            },
+            dismissButton = {
+                TextButton(onClick = { renameDoc = null }) { Text("Cancel") }
+            }
+        )
+    }
+}

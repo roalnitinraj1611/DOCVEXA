@@ -1,0 +1,100 @@
+@import "tailwindcss";
+@custom-variant dark (&:where(.dark, .dark *));
+
+@layer base {
+  :root {
+    --dv-canvas: #f6f5f1;
+    --dv-surface: #ffffff;
+    --dv-surface-alt: #efede7;
+    --dv-border: #e1dfd6;
+    --dv-border-strong: #cfccc0;
+    --dv-text: #141917;
+    --dv-text-muted: #58635d;
+    --dv-accent: #047857;
+    --dv-accent-hover: #065f46;
+    --dv-accent-soft: rgba(4, 120, 87, 0.1);
+    --dv-gold: #9a7532;
+    --dv-gold-soft: rgba(154, 117, 50, 0.12);
+
+    color-scheme: light;
+    font-family: 'Plus Jakarta Sans', system-ui, -apple-system, sans-serif;
+  }
+
+  .dark {
+    --dv-canvas: #0b0e0d;
+    --dv-surface: #121715;
+    --dv-surface-alt: #18201d;
+    --dv-border: #232d28;
+    --dv-border-strong: #2f3d36;
+    --dv-text: #f1f4f2;
+    --dv-text-muted: #8e9c95;
+    --dv-accent: #10b981;
+    --dv-accent-hover: #059669;
+    --dv-accent-soft: rgba(16, 185, 129, 0.14);
+    --dv-gold: #c9a96e;
+    --dv-gold-soft: rgba(201, 169, 110, 0.14);
+
+    color-scheme: dark;
+  }
+
+  html,
+  body {
+    background-color: var(--dv-canvas);
+    color: var(--dv-text);
+    overflow-x: hidden;
+  }
+
+  h1,
+  h2,
+  .font-display {
+    font-family: 'Fraunces', Georgia, serif;
+    font-optical-sizing: auto;
+  }
+
+  .font-mono-num {
+    font-family: 'JetBrains Mono', ui-monospace, SFMono-Regular, monospace;
+    font-variant-numeric: tabular-nums;
+  }
+
+  .tabular-nums {
+    font-variant-numeric: tabular-nums;
+  }
+
+  /* Refined scrollbars */
+  * {
+    scrollbar-width: thin;
+    scrollbar-color: var(--dv-border-strong) transparent;
+  }
+
+  *::-webkit-scrollbar {
+    width: 8px;
+    height: 8px;
+  }
+
+  *::-webkit-scrollbar-track {
+    background: transparent;
+  }
+
+  *::-webkit-scrollbar-thumb {
+    background-color: var(--dv-border-strong);
+    border-radius: 9999px;
+    border: 2px solid transparent;
+    background-clip: content-box;
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    *,
+    *::before,
+    *::after {
+      animation-duration: 0.01ms !important;
+      animation-iteration-count: 1 !important;
+      transition-duration: 0.01ms !important;
+      scroll-behavior: auto !important;
+    }
+  }
+}
+
+/* Safe area padding for mobile bottom bar */
+.pb-safe {
+  padding-bottom: env(safe-area-inset-bottom, 0px);
+}

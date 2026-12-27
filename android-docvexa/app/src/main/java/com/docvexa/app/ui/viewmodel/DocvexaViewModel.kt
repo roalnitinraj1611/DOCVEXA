@@ -1,0 +1,231 @@
+package com.docvexa.app.ui.viewmodel
+
+import android.net.Uri
+import androidx.lifecycle.ViewModel
+import androidx.lifecycle.ViewModelProvider
+import androidx.lifecycle.viewModelScope
+import com.docvexa.app.data.local.*
+import com.docvexa.app.data.pdf.PdfEngine
+import com.docvexa.app.data.pdf.PdfStroke
+import com.docvexa.app.data.pdf.parsePageRangeInput
+import com.docvexa.app.data.preferences.SettingsDataStore
+import com.docvexa.app.data.preferences.UserSettings
+import com.docvexa.app.data.repository.DocvexaRepository
+import kotlinx.coroutines.flow.*
+import kotlinx.coroutines.launch
+import java.io.File
+
+data class ScanBannerState(
+    val isScanning: Boolean = false,
+    val count: Int = 0,
+    val lastFile: String = "",
+    val message: String? = null
+)
+
+class DocvexaViewModel(
+    private val repository: DocvexaRepository,
+    private val settingsStore: SettingsDataStore,
+    val pdfEngine: PdfEngine
+) : ViewModel() {
+
+    val documents: StateFlow<List<DocumentEntity>> = repository.documents
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+
+    val folders: StateFlow<List<FolderEntity>> = repository.folders
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+
+    val sessions: StateFlow<List<ReadingSessionEntity>> = repository.sessions
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+
+    val collections: StateFlow<List<CollectionEntity>> = repository.collections
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+
+    val settings: StateFlow<UserSettings> = settingsStore.settingsFlow
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), UserSettings())
+
+    private val _scanState = MutableStateFlow(ScanBannerState())
+    val scanState: StateFlow<ScanBannerState> = _scanState.asStateFlow()
+
+    private val _toolStatus = MutableStateFlow<String?>(null)
+    val toolStatus: StateFlow<String?> = _toolStatus.asStateFlow()
+
+    private val _toolBusy = MutableStateFlow(false)
+    val toolBusy: StateFlow<Boolean> = _toolBusy.asStateFlow()
+
+    fun bookmarksFor(docId: Long): Flow<List<BookmarkEntity>> = repository.bookmarksFor(docId)
+    fun annotationsFor(docId: Long): Flow<List<AnnotationEntity>> = repository.annotationsFor(docId)
+
+    fun scanFolder(treeUri: Uri) {
+        viewModelScope.launch {
+            _scanState.value = ScanBannerState(isScanning = true)
+            val summary = repository.scanSelectedFolder(treeUri) { count, name ->
+                _scanState.value = ScanBannerState(isScanning = true, count = count, lastFile = name)
+            }
+            _scanState.value = ScanBannerState(
+                isScanning = false,
+                count = summary.discovered,
+                message = "Added ${summary.added} · Skipped ${summary.skippedDuplicates} duplicates"
+            )
+        }
+    }
+
+    fun rescanAll() {
+        viewModelScope.launch {
+            _scanState.value = ScanBannerState(isScanning = true)
+            val summary = repository.rescanAllFolders { count, name ->
+                _scanState.value = ScanBannerState(isScanning = true, count = count, lastFile = name)
+            }
+            _scanState.value = ScanBannerState(
+                isScanning = false,
+                message = "Rescan complete: ${summary.added} new files found"
+            )
+        }
+    }
+
+    fun renameDocument(doc: DocumentEntity, newTitle: String) = viewModelScope.launch {
+        if (newTitle.isNotBlank()) repository.renameDocument(doc, newTitle)
+    }
+    fun toggleFavorite(doc: DocumentEntity) = viewModelScope.launch { repository.toggleFavorite(doc) }
+    fun markOpened(docId: Long) = viewModelScope.launch { repository.markOpened(docId) }
+    fun saveProgress(docId: Long, page: Int, total: Int) = viewModelScope.launch {
+        repository.saveProgress(docId, page, total)
+    }
+    fun addBookmark(docId: Long, page: Int, label: String, note: String? = null) = viewModelScope.launch {
+        repository.addBookmark(docId, page, label, note)
+    }
+    fun deleteBookmark(bm: BookmarkEntity) = viewModelScope.launch { repository.deleteBookmark(bm) }
+    fun saveAnnotation(entity: AnnotationEntity) = viewModelScope.launch { repository.saveAnnotation(entity) }
+    fun deleteAnnotation(entity: AnnotationEntity) = viewModelScope.launch { repository.deleteAnnotation(entity) }
+    fun deleteDocument(doc: DocumentEntity) = viewModelScope.launch { repository.deleteDocument(doc) }
+    fun deleteFolder(folder: FolderEntity) = viewModelScope.launch { repository.deleteFolder(folder) }
+    fun recordSession(session: ReadingSessionEntity) = viewModelScope.launch { repository.recordSession(session) }
+    fun clearHistory() = viewModelScope.launch { repository.clearHistory() }
+    fun addCollection(name: String) = viewModelScope.launch {
+        if (name.isNotBlank()) repository.addCollection(name.trim(), "#10B981")
+    }
+
+    fun setDarkTheme(dark: Boolean) = viewModelScope.launch { settingsStore.setDarkTheme(dark) }
+    fun setReaderPaper(mode: String) = viewModelScope.launch { settingsStore.setReaderPaper(mode) }
+    fun setDefaultSort(sort: String) = viewModelScope.launch { settingsStore.setDefaultSort(sort) }
+    fun setDailyGoal(minutes: Int) = viewModelScope.launch { settingsStore.setDailyGoal(minutes) }
+    fun completeOnboarding() = viewModelScope.launch { settingsStore.completeOnboarding() }
+    fun setAppLockEnabled(enabled: Boolean) = viewModelScope.launch { settingsStore.setAppLockEnabled(enabled) }
+    fun setAutoRescanEnabled(enabled: Boolean) = viewModelScope.launch { settingsStore.setAutoRescanEnabled(enabled) }
+    fun setGridView(grid: Boolean) = viewModelScope.launch { settingsStore.setLibraryGridView(grid) }
+
+    fun mergePdfs(uris: List<Uri>, onDone: (File) -> Unit) = runPdfJob("Merging ${uris.size} PDFs…") {
+        require(uris.size >= 2) { "Select at least 2 PDFs to merge." }
+        val file = pdfEngine.mergePdfs(uris, "DOCVEXA_Merged_${System.currentTimeMillis()}")
+        onDone(file)
+        "Merged ${uris.size} PDFs → ${file.name}"
+    }
+
+    fun splitPdf(uri: Uri, onDone: (File) -> Unit) = runPdfJob("Splitting PDF pages…") {
+        val parts = pdfEngine.splitIntoSinglePages(uri, "DOCVEXA_Split_${System.currentTimeMillis()}")
+        if (parts.isNotEmpty()) onDone(parts.first())
+        "Created ${parts.size} single-page PDF file(s) in cache/exports."
+    }
+
+    fun extractPages(uri: Uri, rangeInput: String, maxPage: Int, onDone: (File) -> Unit) =
+        runPdfJob("Extracting pages ($rangeInput)…") {
+            val pages = parsePageRangeInput(rangeInput, maxPage.coerceAtLeast(1))
+            require(pages.isNotEmpty()) { "Enter valid page numbers (e.g. 1, 3-5)." }
+            val file = pdfEngine.extractPages(uri, pages, "DOCVEXA_Extract_${System.currentTimeMillis()}")
+            onDone(file)
+            "Extracted ${pages.size} page(s) → ${file.name}"
+        }
+
+    fun compressPdf(uri: Uri, qualityScale: Float, onDone: (File) -> Unit) =
+        runPdfJob("Compressing PDF…") {
+            val file = pdfEngine.compressPdf(uri, qualityScale, "DOCVEXA_Compressed_${System.currentTimeMillis()}")
+            onDone(file)
+            "Saved optimized PDF → ${file.name} (${file.length() / 1024} KB)"
+        }
+
+    fun rotatePdf(uri: Uri, degrees: Float, onDone: (File) -> Unit) =
+        runPdfJob("Rotating pages by ${degrees.toInt()}°…") {
+            val file = pdfEngine.rotatePdf(uri, degrees, "DOCVEXA_Rotated_${System.currentTimeMillis()}")
+            onDone(file)
+            "Saved rotated PDF → ${file.name}"
+        }
+
+    fun watermarkPdf(uri: Uri, text: String, onDone: (File) -> Unit) =
+        runPdfJob("Stamping watermark…") {
+            val stamp = text.trim().ifBlank { "DOCVEXA" }
+            val file = pdfEngine.watermarkPdf(uri, stamp, "DOCVEXA_Watermarked_${System.currentTimeMillis()}")
+            onDone(file)
+            "Watermarked PDF saved → ${file.name}"
+        }
+
+    fun imagesToPdf(uris: List<Uri>, magicBw: Boolean = false, onDone: (File) -> Unit) =
+        runPdfJob(if (magicBw) "Scanning ${uris.size} image(s) in Magic B&W…" else "Creating PDF from ${uris.size} image(s)…") {
+            require(uris.isNotEmpty()) { "Pick at least one image." }
+            val file = pdfEngine.imagesToPdf(uris, "DOCVEXA_Images_${System.currentTimeMillis()}", magicBw)
+            onDone(file)
+            "Created PDF → ${file.name}"
+        }
+
+    fun signPdf(uri: Uri, strokes: List<List<Pair<Float, Float>>>, page1Based: Int = 0, onDone: (File) -> Unit) =
+        runPdfJob("Stamping signature onto PDF…") {
+            require(strokes.isNotEmpty()) { "Draw a signature first." }
+            val file = pdfEngine.signPdf(uri, strokes, page1Based, "DOCVEXA_Signed_${System.currentTimeMillis()}")
+            onDone(file)
+            "Signed PDF saved → ${file.name}"
+        }
+
+    fun extractPdfToText(uri: Uri, onDone: (File) -> Unit) =
+        runPdfJob("Extracting selectable text from PDF…") {
+            val file = pdfEngine.exportPdfToTextFile(uri, "DOCVEXA_Text_${System.currentTimeMillis()}")
+            onDone(file)
+            "Extracted text saved → ${file.name} (${file.length()} bytes)"
+        }
+
+    fun addPageNumbers(uri: Uri, onDone: (File) -> Unit) =
+        runPdfJob("Stamping page numbers…") {
+            val file = pdfEngine.addPageNumbers(uri, "DOCVEXA_Numbered_${System.currentTimeMillis()}")
+            onDone(file)
+            "Added page numbers → ${file.name}"
+        }
+
+    fun grayscalePdf(uri: Uri, onDone: (File) -> Unit) =
+        runPdfJob("Converting to grayscale…") {
+            val file = pdfEngine.convertToGrayscale(uri, "DOCVEXA_Grayscale_${System.currentTimeMillis()}")
+            onDone(file)
+            "Saved ink-saver grayscale PDF → ${file.name}"
+        }
+
+    fun twoUpHandout(uri: Uri, onDone: (File) -> Unit) =
+        runPdfJob("Building 2-Up handout sheets…") {
+            val file = pdfEngine.createTwoUpHandout(uri, "DOCVEXA_2Up_${System.currentTimeMillis()}")
+            onDone(file)
+            "Created 2-Up handout PDF → ${file.name}"
+        }
+
+    fun exportAnnotatedPdf(uri: Uri, strokesByPage: Map<Int, List<PdfStroke>>, onDone: (File) -> Unit) =
+        runPdfJob("Flattening annotations into copy…") {
+            val file = pdfEngine.flattenAnnotations(uri, strokesByPage, "DOCVEXA_Annotated_${System.currentTimeMillis()}")
+            onDone(file)
+            "Exported annotated copy → ${file.name}"
+        }
+
+    private fun runPdfJob(loadingLabel: String, block: suspend () -> String) {
+        viewModelScope.launch {
+            _toolBusy.value = true
+            _toolStatus.value = loadingLabel
+            val result = runCatching { block() }
+            _toolStatus.value = result.getOrElse { "Error: ${it.localizedMessage ?: "Operation failed"}" }
+            _toolBusy.value = false
+        }
+    }
+
+    class Factory(
+        private val repository: DocvexaRepository,
+        private val settings: SettingsDataStore,
+        private val pdfEngine: PdfEngine
+    ) : ViewModelProvider.Factory {
+        @Suppress("UNCHECKED_CAST")
+        override fun <T : ViewModel> create(modelClass: Class<T>): T {
+            return DocvexaViewModel(repository, settings, pdfEngine) as T
+        }
+    }
+}
