@@ -23,25 +23,33 @@ fun StatsScreen(viewModel: DocvexaViewModel) {
     val settings by viewModel.settings.collectAsState()
 
     val totalMinutes = remember(sessions) { (sessions.sumOf { it.durationSec } / 60L).toInt() }
-    val goalPct = (totalMinutes.toFloat() / settings.dailyGoalMinutes.coerceAtLeast(1)).coerceIn(0f, 1f)
 
-    // Compute real last-7-days minutes array
+    // Compute real last-7-days minutes array using midnight-normalized timestamps (year-boundary safe)
     val weeklyMinutes = remember(sessions) {
         val bins = IntArray(7)
-        val cal = Calendar.getInstance()
-        val todayDay = cal.get(Calendar.DAY_OF_YEAR)
-        val todayYear = cal.get(Calendar.YEAR)
+        val cal = Calendar.getInstance().apply {
+            set(Calendar.HOUR_OF_DAY, 0)
+            set(Calendar.MINUTE, 0)
+            set(Calendar.SECOND, 0)
+            set(Calendar.MILLISECOND, 0)
+        }
+        val todayStartMs = cal.timeInMillis
+        val dayMs = 86_400_000L
         sessions.forEach { s ->
             cal.timeInMillis = s.startedAt
-            if (cal.get(Calendar.YEAR) == todayYear) {
-                val diff = todayDay - cal.get(Calendar.DAY_OF_YEAR)
-                if (diff in 0..6) {
-                    bins[6 - diff] += (s.durationSec / 60L).toInt()
-                }
+            cal.set(Calendar.HOUR_OF_DAY, 0)
+            cal.set(Calendar.MINUTE, 0)
+            cal.set(Calendar.SECOND, 0)
+            cal.set(Calendar.MILLISECOND, 0)
+            val diffDays = ((todayStartMs - cal.timeInMillis) / dayMs).toInt()
+            if (diffDays in 0..6) {
+                bins[6 - diffDays] += (s.durationSec / 60L).toInt()
             }
         }
         bins.toList()
     }
+    val todayMinutes = weeklyMinutes.lastOrNull() ?: 0
+    val goalPct = (todayMinutes.toFloat() / settings.dailyGoalMinutes.coerceAtLeast(1)).coerceIn(0f, 1f)
 
     val barColor = MaterialTheme.colorScheme.primary
     val trackColor = MaterialTheme.colorScheme.surfaceVariant
@@ -62,11 +70,11 @@ fun StatsScreen(viewModel: DocvexaViewModel) {
                 modifier = Modifier.fillMaxWidth()
             ) {
                 Column(Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text("Total reading time", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Text("Today: $todayMinutes min · Total: $totalMinutes min", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     Text("$totalMinutes min", style = MaterialTheme.typography.headlineLarge)
                     LinearProgressIndicator(progress = { goalPct }, modifier = Modifier.fillMaxWidth())
                     Text(
-                        "${docs.size} documents · ${sessions.size} recorded sessions · Goal ${settings.dailyGoalMinutes}m",
+                        "${docs.size} documents · ${sessions.size} recorded sessions · Daily goal ${todayMinutes}/${settings.dailyGoalMinutes}m",
                         style = MaterialTheme.typography.bodyMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )

@@ -1,5 +1,7 @@
 package com.docvexa.app
 
+import android.content.Intent
+import android.net.Uri
 import android.os.Bundle
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
@@ -15,9 +17,12 @@ import com.docvexa.app.ui.viewmodel.DocvexaViewModel
 import com.docvexa.app.work.LibraryRescanWorker
 
 class MainActivity : FragmentActivity() {
+    private var incomingUriState = mutableStateOf<Uri?>(null)
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
+        incomingUriState.value = extractViewUri(intent)
         val app = application as DocvexaApp
 
         setContent {
@@ -25,6 +30,7 @@ class MainActivity : FragmentActivity() {
                 factory = DocvexaViewModel.Factory(app.repository, app.settings, app.pdfEngine)
             )
             val settings by vm.settings.collectAsState()
+            val incomingUri by incomingUriState
             var isUnlocked by remember { mutableStateOf(false) }
             var lockError by remember { mutableStateOf<String?>(null) }
 
@@ -57,10 +63,25 @@ class MainActivity : FragmentActivity() {
                         LockScreen(errorText = lockError, onUnlockClick = ::promptUnlock)
                     }
                     else -> {
-                        DocvexaNavHost(viewModel = vm)
+                        DocvexaNavHost(
+                            viewModel = vm,
+                            incomingUri = incomingUri,
+                            onIncomingUriConsumed = { incomingUriState.value = null }
+                        )
                     }
                 }
             }
         }
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        extractViewUri(intent)?.let { incomingUriState.value = it }
+    }
+
+    private fun extractViewUri(intent: Intent?): Uri? {
+        if (intent?.action != Intent.ACTION_VIEW) return null
+        return intent.data
     }
 }

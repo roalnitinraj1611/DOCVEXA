@@ -70,6 +70,34 @@ export default function App() {
 
   const fileInputRef = useRef<HTMLInputElement>(null);
   const folderInputRef = useRef<HTMLInputElement>(null);
+  const tabSwipeRef = useRef<{ x: number; y: number } | null>(null);
+
+  const shouldIgnoreTabSwipe = (target: EventTarget | null): boolean => {
+    let el = target as HTMLElement | null;
+    while (el && el !== document.body) {
+      const tag = el.tagName;
+      if (
+        tag === 'INPUT' ||
+        tag === 'TEXTAREA' ||
+        tag === 'SELECT' ||
+        tag === 'CANVAS' ||
+        tag === 'SVG' ||
+        el.hasAttribute('data-no-swipe') ||
+        el.classList.contains('recharts-wrapper')
+      ) {
+        return true;
+      }
+      const style = window.getComputedStyle(el);
+      if (
+        (style.overflowX === 'auto' || style.overflowX === 'scroll') &&
+        el.scrollWidth > el.clientWidth + 4
+      ) {
+        return true;
+      }
+      el = el.parentElement;
+    }
+    return false;
+  };
 
   const pushToast = useCallback((tone: ToastMessage['tone'], title: string, detail?: string) => {
     const id = makeId('toast');
@@ -169,6 +197,8 @@ export default function App() {
       if (res.errors.length > 0) {
         pushToast('error', `${res.errors.length} file(s) failed`, res.errors[0].reason);
       }
+    } catch (err) {
+      pushToast('error', 'Scan failed', err instanceof Error ? err.message : 'Unable to scan selected files.');
     } finally {
       setScanProgress(null);
     }
@@ -335,7 +365,7 @@ export default function App() {
         ref={fileInputRef}
         type="file"
         multiple
-        accept=".pdf,.epub,.docx,.doc,.xlsx,.xls,.csv,.tsv,.pptx,.ppt,.txt,.md,.json,image/*"
+        accept=".pdf,application/pdf,.epub,application/epub+zip,.docx,.doc,.xlsx,.xls,.csv,.tsv,.pptx,.ppt,.txt,.md,.json,image/*"
         className="hidden"
         onChange={(e) => {
           const files = e.target.files ? Array.from(e.target.files) : [];
@@ -366,6 +396,16 @@ export default function App() {
             setRoute('library');
             setActiveDocId(null);
           }}
+          onPrevDoc={(() => {
+            const imgs = documents.filter((d) => !d.deletedAt && d.category === 'image');
+            const idx = imgs.findIndex((d) => d.id === activeDoc.id);
+            return idx > 0 ? () => handleOpenDoc(imgs[idx - 1]) : undefined;
+          })()}
+          onNextDoc={(() => {
+            const imgs = documents.filter((d) => !d.deletedAt && d.category === 'image');
+            const idx = imgs.findIndex((d) => d.id === activeDoc.id);
+            return idx >= 0 && idx < imgs.length - 1 ? () => handleOpenDoc(imgs[idx + 1]) : undefined;
+          })()}
           onUpdateDoc={handleUpdateDoc}
           onAddBookmark={async (bm) => {
             await db.saveBookmark(bm);
@@ -503,7 +543,31 @@ export default function App() {
               </div>
             </header>
 
-            <main className="mx-auto w-full max-w-[1400px] flex-1 px-4 pt-6 pb-24 sm:px-6 lg:px-10 lg:py-8">
+            <main
+              className="mx-auto w-full max-w-[1400px] flex-1 px-4 pt-6 pb-24 sm:px-6 lg:px-10 lg:py-8"
+              onTouchStart={(e) => {
+                if (e.touches.length !== 1 || shouldIgnoreTabSwipe(e.target)) {
+                  tabSwipeRef.current = null;
+                  return;
+                }
+                tabSwipeRef.current = { x: e.touches[0].clientX, y: e.touches[0].clientY };
+              }}
+              onTouchEnd={(e) => {
+                const start = tabSwipeRef.current;
+                tabSwipeRef.current = null;
+                if (!start || window.innerWidth >= 1024) return;
+                const end = e.changedTouches[0];
+                if (!end) return;
+                const dx = end.clientX - start.x;
+                const dy = end.clientY - start.y;
+                if (Math.abs(dx) > 65 && Math.abs(dx) > Math.abs(dy) * 1.7) {
+                  const idx = NAV_ITEMS.findIndex((n) => n.id === route);
+                  if (idx === -1) return;
+                  if (dx < 0 && idx < NAV_ITEMS.length - 1) setRoute(NAV_ITEMS[idx + 1].id);
+                  if (dx > 0 && idx > 0) setRoute(NAV_ITEMS[idx - 1].id);
+                }
+              }}
+            >
               {route === 'home' && (
                 <HomeView
                   documents={documents}

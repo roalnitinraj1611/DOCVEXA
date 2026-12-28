@@ -77,11 +77,35 @@ export async function importFilesIntoLibrary(
     const file = files[i];
     onProgress?.({ current: i + 1, total: files.length, fileName: file.name });
 
-    const ext = getExtension(file.name);
-    if (file.name.startsWith('.') || (!SUPPORTED_EXTENSIONS.has(ext) && !file.type.startsWith('image/'))) {
+    const rawExt = getExtension(file.name);
+    const mime = (file.type || '').toLowerCase();
+    const isMimeSupported =
+      mime === 'application/pdf' ||
+      mime === 'application/epub+zip' ||
+      mime.startsWith('image/') ||
+      mime.startsWith('text/');
+    if (file.name.startsWith('.') || (!SUPPORTED_EXTENSIONS.has(rawExt) && !isMimeSupported)) {
       result.skippedUnsupported++;
       continue;
     }
+
+    const ext =
+      rawExt ||
+      (mime === 'application/pdf'
+        ? 'pdf'
+        : mime === 'application/epub+zip'
+          ? 'epub'
+          : mime === 'image/png'
+            ? 'png'
+            : mime === 'image/jpeg' || mime === 'image/jpg'
+              ? 'jpg'
+              : mime === 'image/webp'
+                ? 'webp'
+                : mime === 'text/csv'
+                  ? 'csv'
+                  : mime.startsWith('text/')
+                    ? 'txt'
+                    : '');
 
     try {
       const data = await file.arrayBuffer();
@@ -105,7 +129,7 @@ export async function importFilesIntoLibrary(
         title: stripExtension(file.name),
         fileName: file.name,
         extension: ext || 'bin',
-        mimeType: file.type || 'application/octet-stream',
+        mimeType: file.type || (ext === 'pdf' ? 'application/pdf' : 'application/octet-stream'),
         category,
         size: file.size,
         pageCount,

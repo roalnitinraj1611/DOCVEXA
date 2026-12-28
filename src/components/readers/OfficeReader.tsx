@@ -51,8 +51,10 @@ export function OfficeReader({ doc, data, onBack, onProgress }: OfficeReaderProp
   // PPTX state
   const [slides, setSlides] = useState<SlideData[]>([]);
   const [slideIdx, setSlideIdx] = useState(0);
+  const [slideFlipDir, setSlideFlipDir] = useState<'next' | 'prev' | null>(null);
   const [presenting, setPresenting] = useState(false);
   const rootRef = useRef<HTMLDivElement>(null);
+  const slideSwipeRef = useRef<{ x: number; y: number } | null>(null);
 
   const ext = doc.extension.toLowerCase();
   const isLegacyBinary = ext === 'doc' || ext === 'ppt';
@@ -508,11 +510,65 @@ export function OfficeReader({ doc, data, onBack, onProgress }: OfficeReaderProp
             </aside>
 
             {/* Active Slide */}
-            <div className="flex min-h-0 flex-1 flex-col justify-between gap-4">
+            <div className="dv-book-stage flex min-h-0 flex-1 flex-col justify-between gap-4">
               {slides[slideIdx] && (
                 <div
-                  className="flex aspect-[16/9] w-full flex-col justify-center rounded-xl border border-[var(--dv-border)] bg-[var(--dv-surface)] p-5 sm:rounded-2xl sm:p-14"
+                  key={slideIdx}
+                  className={`flex aspect-[16/9] w-full select-none flex-col justify-center rounded-xl border border-[var(--dv-border)] bg-[var(--dv-surface)] p-5 shadow-lg touch-pan-y sm:rounded-2xl sm:p-14 ${
+                    slideFlipDir === 'next' ? 'dv-page-flip-next' : slideFlipDir === 'prev' ? 'dv-page-flip-prev' : ''
+                  }`}
                   style={{ fontSize: `${zoom * 16}px` }}
+                  onTouchStart={(e) => {
+                    if (e.touches.length !== 1) return;
+                    slideSwipeRef.current = { x: e.touches[0].clientX, y: e.touches[0].clientY };
+                  }}
+                  onTouchEnd={(e) => {
+                    const start = slideSwipeRef.current;
+                    slideSwipeRef.current = null;
+                    if (!start) return;
+                    const end = e.changedTouches[0];
+                    if (!end) return;
+                    const dx = end.clientX - start.x;
+                    const dy = end.clientY - start.y;
+                    if (Math.abs(dx) > 45 && Math.abs(dx) > Math.abs(dy) * 1.25) {
+                      if (dx < 0 && slideIdx < slides.length - 1) {
+                        const next = slideIdx + 1;
+                        setSlideFlipDir('next');
+                        setSlideIdx(next);
+                        onProgress(next + 1, slides.length);
+                      } else if (dx > 0 && slideIdx > 0) {
+                        const prev = slideIdx - 1;
+                        setSlideFlipDir('prev');
+                        setSlideIdx(prev);
+                        onProgress(prev + 1, slides.length);
+                      }
+                    }
+                  }}
+                  onPointerDown={(e) => {
+                    if (e.pointerType !== 'mouse' || e.button !== 0) return;
+                    slideSwipeRef.current = { x: e.clientX, y: e.clientY };
+                  }}
+                  onPointerUp={(e) => {
+                    if (e.pointerType !== 'mouse') return;
+                    const start = slideSwipeRef.current;
+                    slideSwipeRef.current = null;
+                    if (!start) return;
+                    const dx = e.clientX - start.x;
+                    const dy = e.clientY - start.y;
+                    if (Math.abs(dx) > 55 && Math.abs(dx) > Math.abs(dy) * 1.3) {
+                      if (dx < 0 && slideIdx < slides.length - 1) {
+                        const next = slideIdx + 1;
+                        setSlideFlipDir('next');
+                        setSlideIdx(next);
+                        onProgress(next + 1, slides.length);
+                      } else if (dx > 0 && slideIdx > 0) {
+                        const prev = slideIdx - 1;
+                        setSlideFlipDir('prev');
+                        setSlideIdx(prev);
+                        onProgress(prev + 1, slides.length);
+                      }
+                    }
+                  }}
                 >
                   <p className="font-mono-num text-xs text-[var(--dv-accent)]">
                     Slide {slides[slideIdx].index} of {slides.length}
@@ -538,6 +594,7 @@ export function OfficeReader({ doc, data, onBack, onProgress }: OfficeReaderProp
                   disabled={slideIdx <= 0}
                   onClick={() => {
                     const prev = Math.max(0, slideIdx - 1);
+                    setSlideFlipDir('prev');
                     setSlideIdx(prev);
                     onProgress(prev + 1, slides.length);
                   }}
@@ -553,6 +610,7 @@ export function OfficeReader({ doc, data, onBack, onProgress }: OfficeReaderProp
                   disabled={slideIdx >= slides.length - 1}
                   onClick={() => {
                     const next = Math.min(slides.length - 1, slideIdx + 1);
+                    setSlideFlipDir('next');
                     setSlideIdx(next);
                     onProgress(next + 1, slides.length);
                   }}

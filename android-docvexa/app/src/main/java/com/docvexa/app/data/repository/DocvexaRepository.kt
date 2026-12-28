@@ -25,15 +25,26 @@ class DocvexaRepository(
         return scanner.scanFolder(treeUri, onProgress)
     }
 
+    suspend fun importDocuments(uris: List<Uri>): ScanSummary {
+        return scanner.importDocuments(uris)
+    }
+
+    suspend fun importAndGetDocumentId(uri: Uri): Long? {
+        return scanner.importAndGetDocumentId(uri)
+    }
+
     suspend fun rescanAllFolders(onProgress: (Int, String) -> Unit): ScanSummary {
         var totalDiscovered = 0
         var totalAdded = 0
         var totalSkipped = 0
         for (folder in dao.getAllFolders()) {
-            val res = scanner.scanFolder(Uri.parse(folder.treeUri), onProgress)
-            totalDiscovered += res.discovered
-            totalAdded += res.added
-            totalSkipped += res.skippedDuplicates
+            runCatching {
+                scanner.scanFolder(Uri.parse(folder.treeUri), onProgress)
+            }.onSuccess { res ->
+                totalDiscovered += res.discovered
+                totalAdded += res.added
+                totalSkipped += res.skippedDuplicates
+            }
         }
         return ScanSummary(totalDiscovered, totalAdded, totalSkipped)
     }

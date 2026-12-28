@@ -56,29 +56,100 @@ class DocvexaViewModel(
     fun annotationsFor(docId: Long): Flow<List<AnnotationEntity>> = repository.annotationsFor(docId)
 
     fun scanFolder(treeUri: Uri) {
+        if (_scanState.value.isScanning) return
         viewModelScope.launch {
             _scanState.value = ScanBannerState(isScanning = true)
-            val summary = repository.scanSelectedFolder(treeUri) { count, name ->
-                _scanState.value = ScanBannerState(isScanning = true, count = count, lastFile = name)
+            val result = runCatching {
+                repository.scanSelectedFolder(treeUri) { count, name ->
+                    _scanState.value = ScanBannerState(isScanning = true, count = count, lastFile = name)
+                }
             }
-            _scanState.value = ScanBannerState(
-                isScanning = false,
-                count = summary.discovered,
-                message = "Added ${summary.added} · Skipped ${summary.skippedDuplicates} duplicates"
-            )
+            result.onSuccess { summary ->
+                val msg = if (summary.discovered == 0) {
+                    "No PDFs/docs found in this folder. Use 'Add' to pick files directly."
+                } else {
+                    "Added ${summary.added} · Skipped ${summary.skippedDuplicates} duplicates"
+                }
+                _scanState.value = ScanBannerState(
+                    isScanning = false,
+                    count = summary.discovered,
+                    message = msg
+                )
+            }.onFailure { err ->
+                _scanState.value = ScanBannerState(
+                    isScanning = false,
+                    message = "Scan failed: ${err.localizedMessage ?: "Permission unavailable"}"
+                )
+            }
+        }
+    }
+
+    fun importFiles(uris: List<Uri>) {
+        if (uris.isEmpty() || _scanState.value.isScanning) return
+        viewModelScope.launch {
+            _scanState.value = ScanBannerState(isScanning = true, count = uris.size)
+            val result = runCatching { repository.importDocuments(uris) }
+            result.onSuccess { summary ->
+                val msg = if (summary.discovered == 0) {
+                    "Selected file format is not supported."
+                } else {
+                    "Imported ${summary.added} file(s) · Skipped ${summary.skippedDuplicates} duplicates"
+                }
+                _scanState.value = ScanBannerState(
+                    isScanning = false,
+                    count = summary.discovered,
+                    message = msg
+                )
+            }.onFailure { err ->
+                _scanState.value = ScanBannerState(
+                    isScanning = false,
+                    message = "Import failed: ${err.localizedMessage ?: "Unable to read file"}"
+                )
+            }
+        }
+    }
+
+    fun openExternalUri(uri: Uri, onResolved: (Long) -> Unit) {
+        viewModelScope.launch {
+            val docId = runCatching { repository.importAndGetDocumentId(uri) }.getOrNull()
+            if (docId != null) {
+                onResolved(docId)
+            } else {
+                _scanState.value = ScanBannerState(
+                    isScanning = false,
+                    message = "Unable to open this file format."
+                )
+            }
+        }
+    }
+
+    fun clearScanMessage() {
+        if (!_scanState.value.isScanning) {
+            _scanState.value = ScanBannerState()
         }
     }
 
     fun rescanAll() {
+        if (_scanState.value.isScanning) return
         viewModelScope.launch {
             _scanState.value = ScanBannerState(isScanning = true)
-            val summary = repository.rescanAllFolders { count, name ->
-                _scanState.value = ScanBannerState(isScanning = true, count = count, lastFile = name)
+            val result = runCatching {
+                repository.rescanAllFolders { count, name ->
+                    _scanState.value = ScanBannerState(isScanning = true, count = count, lastFile = name)
+                }
             }
-            _scanState.value = ScanBannerState(
-                isScanning = false,
-                message = "Rescan complete: ${summary.added} new files found"
-            )
+            result.onSuccess { summary ->
+                _scanState.value = ScanBannerState(
+                    isScanning = false,
+                    count = summary.discovered,
+                    message = "Rescan complete: ${summary.added} new files found"
+                )
+            }.onFailure { err ->
+                _scanState.value = ScanBannerState(
+                    isScanning = false,
+                    message = "Rescan failed: ${err.localizedMessage ?: "Folder unavailable"}"
+                )
+            }
         }
     }
 
@@ -120,16 +191,19 @@ class DocvexaViewModel(
         "Merged ${uris.size} PDFs → ${file.name}"
     }
 
-    fun splitPdf(uri: Uri, onDone: (File) -> Unit) = runPdfJob("Splitting PDF pages…") {
+    fun splitPdf(uri: Uri, onDone: (List<File>) -> Unit) = runPdfJob("Splitting PDF pages…") {
         val parts = pdfEngine.splitIntoSinglePages(uri, "DOCVEXA_Split_${System.currentTimeMillis()}")
-        if (parts.isNotEmpty()) onDone(parts.first())
-        "Created ${parts.size} single-page PDF file(s) in cache/exports."
+        require(parts.isNotEmpty()) { "Could not read pages from this PDF." }
+        onDone(parts)
+        "Created ${parts.size} single-page PDF file(s)."
     }
 
-    fun extractPages(uri: Uri, rangeInput: String, maxPage: Int, onDone: (File) -> Unit) =
+    fun extractPages(uri: Uri, rangeInput: String, onDone: (File) -> Unit) =
         runPdfJob("Extracting pages ($rangeInput)…") {
-            val pages = parsePageRangeInput(rangeInput, maxPage.coerceAtLeast(1))
-            require(pages.isNotEmpty()) { "Enter valid page numbers (e.g. 1, 3-5)." }
+            val actualPages = pdfEngine.getPageCount(uri)
+            require(actualPages > 0) { "Could not read pages from this PDF." }
+            val pages = parsePageRangeInput(rangeInput, actualPages)
+            require(pages.isNotEmpty()) { "Enter valid page numbers between 1 and $actualPages (e.g. 1, 3-5)." }
             val file = pdfEngine.extractPages(uri, pages, "DOCVEXA_Extract_${System.currentTimeMillis()}")
             onDone(file)
             "Extracted ${pages.size} page(s) → ${file.name}"

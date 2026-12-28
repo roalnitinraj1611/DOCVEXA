@@ -1,6 +1,10 @@
 package com.docvexa.app.ui.navigation
 
+import android.net.Uri
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.pager.HorizontalPager
+import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.*
 import androidx.compose.material3.*
@@ -12,8 +16,10 @@ import androidx.navigation.compose.*
 import androidx.navigation.navArgument
 import com.docvexa.app.ui.screens.*
 import com.docvexa.app.ui.viewmodel.DocvexaViewModel
+import kotlinx.coroutines.launch
 
 sealed class DocvexaRoute(val route: String, val label: String, val icon: ImageVector) {
+    data object Main : DocvexaRoute("main", "Home", Icons.Rounded.Home)
     data object Home : DocvexaRoute("home", "Home", Icons.Rounded.Home)
     data object Library : DocvexaRoute("library", "Library", Icons.Rounded.MenuBook)
     data object Tools : DocvexaRoute("tools", "Tools", Icons.Rounded.Build)
@@ -33,26 +39,39 @@ private val bottomTabs = listOf(
 )
 
 @Composable
-fun DocvexaNavHost(viewModel: DocvexaViewModel) {
+fun DocvexaNavHost(
+    viewModel: DocvexaViewModel,
+    incomingUri: Uri? = null,
+    onIncomingUriConsumed: () -> Unit = {}
+) {
     val navController = rememberNavController()
     val backStack by navController.currentBackStackEntryAsState()
     val currentRoute = backStack?.destination?.route
     val showBottomBar = currentRoute != DocvexaRoute.Reader.route
+    val pagerState = rememberPagerState(initialPage = 0, pageCount = { bottomTabs.size })
+    val scope = rememberCoroutineScope()
+
+    LaunchedEffect(incomingUri) {
+        val target = incomingUri ?: return@LaunchedEffect
+        viewModel.openExternalUri(target) { docId ->
+            viewModel.markOpened(docId)
+            navController.navigate(DocvexaRoute.Reader.path(docId)) {
+                launchSingleTop = true
+            }
+        }
+        onIncomingUriConsumed()
+    }
 
     Scaffold(
         bottomBar = {
             if (showBottomBar) {
                 NavigationBar(containerColor = MaterialTheme.colorScheme.surface) {
-                    bottomTabs.forEach { tab ->
-                        val selected = currentRoute == tab.route
+                    bottomTabs.forEachIndexed { index, tab ->
+                        val selected = pagerState.currentPage == index
                         NavigationBarItem(
                             selected = selected,
                             onClick = {
-                                navController.navigate(tab.route) {
-                                    popUpTo(DocvexaRoute.Home.route) { saveState = true }
-                                    launchSingleTop = true
-                                    restoreState = true
-                                }
+                                scope.launch { pagerState.animateScrollToPage(index) }
                             },
                             icon = { Icon(tab.icon, contentDescription = tab.label) },
                             label = { Text(tab.label) }
@@ -64,37 +83,38 @@ fun DocvexaNavHost(viewModel: DocvexaViewModel) {
     ) { padding ->
         NavHost(
             navController = navController,
-            startDestination = DocvexaRoute.Home.route,
+            startDestination = DocvexaRoute.Main.route,
             modifier = Modifier.padding(padding)
         ) {
-            composable(DocvexaRoute.Home.route) {
-                HomeScreen(
-                    viewModel = viewModel,
-                    onOpenDoc = { id ->
-                        viewModel.markOpened(id)
-                        navController.navigate(DocvexaRoute.Reader.path(id))
-                    },
-                    onGoLibrary = { navController.navigate(DocvexaRoute.Library.route) },
-                    onGoTools = { navController.navigate(DocvexaRoute.Tools.route) }
-                )
-            }
-            composable(DocvexaRoute.Library.route) {
-                LibraryScreen(
-                    viewModel = viewModel,
-                    onOpenDoc = { id ->
-                        viewModel.markOpened(id)
-                        navController.navigate(DocvexaRoute.Reader.path(id))
+            composable(DocvexaRoute.Main.route) {
+                HorizontalPager(
+                    state = pagerState,
+                    modifier = Modifier.fillMaxSize(),
+                    beyondViewportPageCount = 1
+                ) { page ->
+                    when (bottomTabs[page]) {
+                        DocvexaRoute.Home -> HomeScreen(
+                            viewModel = viewModel,
+                            onOpenDoc = { id ->
+                                viewModel.markOpened(id)
+                                navController.navigate(DocvexaRoute.Reader.path(id))
+                            },
+                            onGoLibrary = { scope.launch { pagerState.animateScrollToPage(1) } },
+                            onGoTools = { scope.launch { pagerState.animateScrollToPage(2) } }
+                        )
+                        DocvexaRoute.Library -> LibraryScreen(
+                            viewModel = viewModel,
+                            onOpenDoc = { id ->
+                                viewModel.markOpened(id)
+                                navController.navigate(DocvexaRoute.Reader.path(id))
+                            }
+                        )
+                        DocvexaRoute.Tools -> ToolsScreen(viewModel = viewModel)
+                        DocvexaRoute.Stats -> StatsScreen(viewModel = viewModel)
+                        DocvexaRoute.Settings -> SettingsScreen(viewModel = viewModel)
+                        else -> Unit
                     }
-                )
-            }
-            composable(DocvexaRoute.Tools.route) {
-                ToolsScreen(viewModel = viewModel)
-            }
-            composable(DocvexaRoute.Stats.route) {
-                StatsScreen(viewModel = viewModel)
-            }
-            composable(DocvexaRoute.Settings.route) {
-                SettingsScreen(viewModel = viewModel)
+                }
             }
             composable(
                 route = DocvexaRoute.Reader.route,
@@ -104,7 +124,14 @@ fun DocvexaNavHost(viewModel: DocvexaViewModel) {
                 PdfReaderScreen(
                     docId = docId,
                     viewModel = viewModel,
-                    onBack = { navController.popBackStack() }
+                    onBack = { navController.popBackStack() },
+                    onOpenDoc = { nextId ->
+                        viewModel.markOpened(nextId)
+                        navController.navigate(DocvexaRoute.Reader.path(nextId)) {
+                            popUpTo(DocvexaRoute.Main.route) { inclusive = false }
+                            launchSingleTop = true
+                        }
+                    }
                 )
             }
         }

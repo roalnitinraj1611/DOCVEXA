@@ -5,6 +5,7 @@ import android.net.Uri
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
@@ -21,6 +22,8 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -30,6 +33,7 @@ import com.docvexa.app.ui.viewmodel.DocvexaViewModel
 private val categories = listOf("all", "pdf", "epub", "word", "excel", "ppt", "image", "text", "favorites")
 private val sortModes = listOf("recent" to "Recent", "name" to "Name", "size" to "Size", "date" to "Date")
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun LibraryScreen(
     viewModel: DocvexaViewModel,
@@ -51,6 +55,12 @@ fun LibraryScreen(
         contract = ActivityResultContracts.OpenDocumentTree()
     ) { uri ->
         if (uri != null) viewModel.scanFolder(uri)
+    }
+
+    val filePicker = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenMultipleDocuments()
+    ) { uris ->
+        if (uris.isNotEmpty()) viewModel.importFiles(uris)
     }
 
     val filtered = remember(docs, query, selectedCategory, sortBy) {
@@ -102,20 +112,41 @@ fun LibraryScreen(
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
             }
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+            Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
                 IconButton(onClick = { viewModel.setGridView(!settings.libraryGridView) }) {
                     Icon(
                         if (settings.libraryGridView) Icons.Rounded.ViewList else Icons.Rounded.GridView,
                         contentDescription = "Toggle layout"
                     )
                 }
-                Button(
+                OutlinedButton(
                     onClick = { folderPicker.launch(null) },
-                    shape = RoundedCornerShape(14.dp)
+                    shape = RoundedCornerShape(14.dp),
+                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 8.dp)
                 ) {
-                    Icon(Icons.Rounded.FolderOpen, contentDescription = null)
-                    Spacer(Modifier.width(6.dp))
+                    Icon(Icons.Rounded.FolderOpen, contentDescription = null, modifier = Modifier.size(18.dp))
+                    Spacer(Modifier.width(4.dp))
                     Text("Scan")
+                }
+                Button(
+                    onClick = {
+                        filePicker.launch(
+                            arrayOf(
+                                "application/pdf",
+                                "application/epub+zip",
+                                "text/plain",
+                                "text/csv",
+                                "image/*",
+                                "*/*"
+                            )
+                        )
+                    },
+                    shape = RoundedCornerShape(14.dp),
+                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 8.dp)
+                ) {
+                    Icon(Icons.Rounded.NoteAdd, contentDescription = null, modifier = Modifier.size(18.dp))
+                    Spacer(Modifier.width(4.dp))
+                    Text("Add")
                 }
             }
         }
@@ -128,11 +159,21 @@ fun LibraryScreen(
                 color = MaterialTheme.colorScheme.primary
             )
         } else if (scanState.message != null) {
-            Text(
-                scanState.message ?: "",
-                style = MaterialTheme.typography.labelMedium,
-                color = MaterialTheme.colorScheme.primary
-            )
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                Text(
+                    scanState.message ?: "",
+                    style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.colorScheme.primary,
+                    modifier = Modifier.weight(1f)
+                )
+                IconButton(onClick = { viewModel.clearScanMessage() }, modifier = Modifier.size(28.dp)) {
+                    Icon(Icons.Rounded.Close, contentDescription = "Dismiss", modifier = Modifier.size(16.dp))
+                }
+            }
         }
 
         OutlinedTextField(
@@ -190,7 +231,7 @@ fun LibraryScreen(
                 Column(Modifier.padding(24.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Text("No documents found", style = MaterialTheme.typography.titleMedium)
                     Text(
-                        "Tap Scan to select a folder using Android Storage Access Framework. Only supported files are indexed; originals stay safely untouched.",
+                        "Tap Add to pick PDFs directly (works even in Downloads), or tap Scan to index a full folder via Android Storage Access Framework.",
                         style = MaterialTheme.typography.bodyMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
@@ -212,14 +253,26 @@ fun LibraryScreen(
                         modifier = Modifier.fillMaxWidth().clickable { onOpenDoc(doc.id) }
                     ) {
                         Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                            Row(
+                                Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
                                 Text(doc.extension.uppercase(), style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.primary)
-                                Icon(
-                                    if (doc.isFavorite) Icons.Rounded.Star else Icons.Rounded.StarOutline,
-                                    contentDescription = null,
-                                    tint = if (doc.isFavorite) MaterialTheme.colorScheme.secondary else MaterialTheme.colorScheme.onSurfaceVariant,
-                                    modifier = Modifier.size(18.dp).clickable { viewModel.toggleFavorite(doc) }
-                                )
+                                Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+                                    Icon(
+                                        if (doc.isFavorite) Icons.Rounded.Star else Icons.Rounded.StarOutline,
+                                        contentDescription = "Favorite",
+                                        tint = if (doc.isFavorite) MaterialTheme.colorScheme.secondary else MaterialTheme.colorScheme.onSurfaceVariant,
+                                        modifier = Modifier.size(18.dp).clickable { viewModel.toggleFavorite(doc) }
+                                    )
+                                    Icon(
+                                        Icons.Rounded.MoreVert,
+                                        contentDescription = "Options",
+                                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        modifier = Modifier.size(18.dp).clickable { infoDoc = doc }
+                                    )
+                                }
                             }
                             Text(doc.title, style = MaterialTheme.typography.titleMedium, maxLines = 2, overflow = TextOverflow.Ellipsis)
                             Text("${doc.pageCount}p · ${formatBytes(doc.sizeBytes)}", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
@@ -234,33 +287,84 @@ fun LibraryScreen(
                 contentPadding = PaddingValues(bottom = 20.dp)
             ) {
                 items(filtered, key = { it.id }) { doc ->
-                    Surface(
-                        shape = RoundedCornerShape(16.dp),
-                        color = MaterialTheme.colorScheme.surface,
-                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
-                        modifier = Modifier.fillMaxWidth().clickable { onOpenDoc(doc.id) }
+                    val dismissState = rememberSwipeToDismissBoxState(
+                        confirmValueChange = { value ->
+                            when (value) {
+                                SwipeToDismissBoxValue.StartToEnd -> {
+                                    viewModel.toggleFavorite(doc)
+                                    false
+                                }
+                                SwipeToDismissBoxValue.EndToStart -> {
+                                    viewModel.deleteDocument(doc)
+                                    true
+                                }
+                                else -> false
+                            }
+                        }
+                    )
+                    SwipeToDismissBox(
+                        state = dismissState,
+                        backgroundContent = {
+                            val isFav = dismissState.targetValue == SwipeToDismissBoxValue.StartToEnd
+                            val isDel = dismissState.targetValue == SwipeToDismissBoxValue.EndToStart
+                            val bg = when {
+                                isFav -> MaterialTheme.colorScheme.secondary.copy(alpha = 0.22f)
+                                isDel -> MaterialTheme.colorScheme.error.copy(alpha = 0.22f)
+                                else -> Color.Transparent
+                            }
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxSize()
+                                    .clip(RoundedCornerShape(16.dp))
+                                    .background(bg)
+                                    .padding(horizontal = 20.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = if (isFav) Arrangement.Start else Arrangement.End
+                            ) {
+                                if (isFav) {
+                                    Icon(
+                                        if (doc.isFavorite) Icons.Rounded.StarOutline else Icons.Rounded.Star,
+                                        contentDescription = "Favorite",
+                                        tint = MaterialTheme.colorScheme.secondary
+                                    )
+                                } else if (isDel) {
+                                    Icon(
+                                        Icons.Rounded.DeleteOutline,
+                                        contentDescription = "Remove",
+                                        tint = MaterialTheme.colorScheme.error
+                                    )
+                                }
+                            }
+                        }
                     ) {
-                        Row(
-                            modifier = Modifier.padding(14.dp),
-                            verticalAlignment = Alignment.CenterVertically
+                        Surface(
+                            shape = RoundedCornerShape(16.dp),
+                            color = MaterialTheme.colorScheme.surface,
+                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
+                            modifier = Modifier.fillMaxWidth().clickable { onOpenDoc(doc.id) }
                         ) {
-                            Column(Modifier.weight(1f)) {
-                                Text(doc.title, style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                Text(
-                                    "${doc.extension.uppercase()} · ${doc.pageCount}p · ${formatBytes(doc.sizeBytes)}",
-                                    style = MaterialTheme.typography.bodyMedium,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                                )
-                            }
-                            IconButton(onClick = { viewModel.toggleFavorite(doc) }) {
-                                Icon(
-                                    if (doc.isFavorite) Icons.Rounded.Star else Icons.Rounded.StarOutline,
-                                    contentDescription = "Favorite",
-                                    tint = if (doc.isFavorite) MaterialTheme.colorScheme.secondary else MaterialTheme.colorScheme.onSurfaceVariant
-                                )
-                            }
-                            IconButton(onClick = { infoDoc = doc }) {
-                                Icon(Icons.Rounded.MoreVert, contentDescription = "Options")
+                            Row(
+                                modifier = Modifier.padding(14.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Column(Modifier.weight(1f)) {
+                                    Text(doc.title, style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                    Text(
+                                        "${doc.extension.uppercase()} · ${doc.pageCount}p · ${formatBytes(doc.sizeBytes)}",
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
+                                IconButton(onClick = { viewModel.toggleFavorite(doc) }) {
+                                    Icon(
+                                        if (doc.isFavorite) Icons.Rounded.Star else Icons.Rounded.StarOutline,
+                                        contentDescription = "Favorite",
+                                        tint = if (doc.isFavorite) MaterialTheme.colorScheme.secondary else MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
+                                IconButton(onClick = { infoDoc = doc }) {
+                                    Icon(Icons.Rounded.MoreVert, contentDescription = "Options")
+                                }
                             }
                         }
                     }

@@ -568,11 +568,13 @@ export function PdfReader({
   const [fullscreen, setFullscreen] = useState(false);
   const [chromeVisible, setChromeVisible] = useState(true);
   const [speaking, setSpeaking] = useState(false);
+  const [flipDir, setFlipDir] = useState<'next' | 'prev' | null>(null);
   const wakeLock = useWakeLock();
 
   const rootRef = useRef<HTMLDivElement>(null);
   const pageRefs = useRef<Record<number, HTMLDivElement | null>>({});
   const touchStartRef = useRef<{ x: number; y: number } | null>(null);
+  const swipedRef = useRef(false);
 
   useEffect(() => {
     return () => stopSpeaking();
@@ -675,13 +677,16 @@ export function PdfReader({
   const jumpToPage = useCallback(
     (p: number) => {
       const target = Math.max(1, Math.min(numPages, p));
+      if (target !== currentPage) {
+        setFlipDir(target > currentPage ? 'next' : 'prev');
+      }
       setCurrentPage(target);
       onProgress(target, numPages);
       if (mode === 'vertical') {
         pageRefs.current[target]?.scrollIntoView({ behavior: 'smooth', block: 'start' });
       }
     },
-    [numPages, mode, onProgress]
+    [currentPage, numPages, mode, onProgress]
   );
 
   // Keyboard shortcuts
@@ -1306,28 +1311,60 @@ export function PdfReader({
           </aside>
         )}
 
-        {/* Viewport (tap page to toggle chrome; swipe left/right in Horizontal mode) */}
+        {/* Viewport (tap page to toggle chrome; swipe left/right to turn pages) */}
         <main
-          className="min-h-0 flex-1 overflow-auto p-1 sm:p-8"
+          className={`min-h-0 flex-1 overflow-auto p-1 sm:p-8 ${
+            mode !== 'vertical' && activeTool === 'select' && zoom <= 1.15 ? 'touch-pan-y select-none' : ''
+          }`}
           onClick={() => {
+            if (swipedRef.current) {
+              swipedRef.current = false;
+              return;
+            }
             if (activeTool === 'select' && drawerTab === 'none') {
               setChromeVisible((v) => !v);
             }
           }}
           onTouchStart={(e) => {
-            if (mode !== 'single' || activeTool !== 'select' || zoom > 1.15 || e.touches.length !== 1) return;
+            swipedRef.current = false;
+            if (activeTool !== 'select' || zoom > 1.15 || e.touches.length !== 1) return;
             touchStartRef.current = { x: e.touches[0].clientX, y: e.touches[0].clientY };
           }}
           onTouchEnd={(e) => {
             const start = touchStartRef.current;
             touchStartRef.current = null;
-            if (!start || mode !== 'single' || activeTool !== 'select' || zoom > 1.15) return;
+            if (!start || activeTool !== 'select' || zoom > 1.15) return;
             const end = e.changedTouches[0];
+            if (!end) return;
             const dx = end.clientX - start.x;
             const dy = end.clientY - start.y;
-            if (Math.abs(dx) > 55 && Math.abs(dx) > Math.abs(dy) * 1.4) {
-              if (dx < 0 && currentPage < numPages) jumpToPage(currentPage + 1);
-              if (dx > 0 && currentPage > 1) jumpToPage(currentPage - 1);
+            const minSwipe = mode === 'vertical' ? 75 : 42;
+            const ratio = mode === 'vertical' ? 1.8 : 1.2;
+            if (Math.abs(dx) > minSwipe && Math.abs(dx) > Math.abs(dy) * ratio) {
+              swipedRef.current = true;
+              const step = mode === 'dual' ? 2 : 1;
+              if (dx < 0 && currentPage < numPages) jumpToPage(Math.min(numPages, currentPage + step));
+              if (dx > 0 && currentPage > 1) jumpToPage(Math.max(1, currentPage - step));
+            }
+          }}
+          onPointerDown={(e) => {
+            if (e.pointerType !== 'mouse' || e.button !== 0) return;
+            swipedRef.current = false;
+            if (mode === 'vertical' || activeTool !== 'select' || zoom > 1.15) return;
+            touchStartRef.current = { x: e.clientX, y: e.clientY };
+          }}
+          onPointerUp={(e) => {
+            if (e.pointerType !== 'mouse') return;
+            const start = touchStartRef.current;
+            touchStartRef.current = null;
+            if (!start || mode === 'vertical' || activeTool !== 'select' || zoom > 1.15) return;
+            const dx = e.clientX - start.x;
+            const dy = e.clientY - start.y;
+            if (Math.abs(dx) > 55 && Math.abs(dx) > Math.abs(dy) * 1.25) {
+              swipedRef.current = true;
+              const step = mode === 'dual' ? 2 : 1;
+              if (dx < 0 && currentPage < numPages) jumpToPage(Math.min(numPages, currentPage + step));
+              if (dx > 0 && currentPage > 1) jumpToPage(Math.max(1, currentPage - step));
             }
           }}
         >
@@ -1350,33 +1387,48 @@ export function PdfReader({
               <p className="text-sm text-[var(--dv-text-muted)]">Loading document pages…</p>
             </div>
           ) : (
-            <div
-              className={
-                mode === 'dual'
-                  ? 'mx-auto flex flex-col items-center justify-center gap-2.5 sm:gap-6 lg:flex-row lg:items-start'
-                  : 'mx-auto flex flex-col items-center gap-2.5 sm:gap-6'
-              }
-            >
-              {pagesToDisplay.map((pNum) => (
-                <PdfPageCanvas
-                  key={pNum}
-                  pdf={pdf}
-                  pageNumber={pNum}
-                  zoom={zoom}
-                  theme={theme}
-                  brightness={brightness}
-                  annotations={annotations}
-                  activeTool={activeTool}
-                  color={color}
-                  strokeWidth={strokeWidth}
-                  docId={doc.id}
-                  onCreateAnnotation={onSaveAnnotation}
-                  onDeleteAnnotation={onDeleteAnnotation}
-                  registerRef={(n, el) => {
-                    pageRefs.current[n] = el;
-                  }}
+            <div className={mode !== 'vertical' ? 'dv-book-stage relative w-full' : ''}>
+              {mode === 'single' && (
+                <div
+                  aria-hidden="true"
+                  className="dv-book-spine-shadow pointer-events-none fixed inset-y-0 left-0 z-10 w-7"
                 />
-              ))}
+              )}
+              <div
+                key={mode === 'vertical' ? 'vertical-scroll' : `${mode}-${currentPage}`}
+                className={
+                  mode === 'dual'
+                    ? `dv-dual-spread mx-auto flex flex-col items-center justify-center gap-2.5 sm:gap-6 lg:flex-row lg:items-start lg:gap-0 ${
+                        flipDir === 'next' ? 'dv-page-flip-next' : flipDir === 'prev' ? 'dv-page-flip-prev' : ''
+                      }`
+                    : mode === 'single'
+                      ? `mx-auto flex flex-col items-center gap-2.5 sm:gap-6 ${
+                          flipDir === 'next' ? 'dv-page-flip-next' : flipDir === 'prev' ? 'dv-page-flip-prev' : ''
+                        }`
+                      : 'mx-auto flex flex-col items-center gap-2.5 sm:gap-6'
+                }
+              >
+                {pagesToDisplay.map((pNum) => (
+                  <PdfPageCanvas
+                    key={pNum}
+                    pdf={pdf}
+                    pageNumber={pNum}
+                    zoom={zoom}
+                    theme={theme}
+                    brightness={brightness}
+                    annotations={annotations}
+                    activeTool={activeTool}
+                    color={color}
+                    strokeWidth={strokeWidth}
+                    docId={doc.id}
+                    onCreateAnnotation={onSaveAnnotation}
+                    onDeleteAnnotation={onDeleteAnnotation}
+                    registerRef={(n, el) => {
+                      pageRefs.current[n] = el;
+                    }}
+                  />
+                ))}
+              </div>
             </div>
           )}
         </main>

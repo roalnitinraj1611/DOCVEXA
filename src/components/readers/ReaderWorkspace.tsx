@@ -19,6 +19,8 @@ interface ReaderWorkspaceProps {
   annotations: AnnotationRecord[];
   settings: AppSettings;
   onClose: () => void;
+  onPrevDoc?: () => void;
+  onNextDoc?: () => void;
   onUpdateDoc: (updated: DocumentRecord) => void;
   onAddBookmark: (bm: BookmarkRecord) => void;
   onDeleteBookmark: (id: string) => void;
@@ -36,6 +38,8 @@ export function ReaderWorkspace({
   annotations,
   settings,
   onClose,
+  onPrevDoc,
+  onNextDoc,
   onUpdateDoc,
   onAddBookmark,
   onDeleteBookmark,
@@ -224,6 +228,8 @@ export function ReaderWorkspace({
       data={blob}
       initialTheme={settings.defaultReaderTheme}
       onBack={onClose}
+      onPrevDoc={onPrevDoc}
+      onNextDoc={onNextDoc}
       onToast={onToast}
     />
   );

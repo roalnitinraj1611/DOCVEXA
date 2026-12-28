@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import JSZip from 'jszip';
 import {
   ArrowLeft,
@@ -106,7 +106,10 @@ export function EpubReader({
   const [searchQuery, setSearchQuery] = useState('');
   const [chromeVisible, setChromeVisible] = useState(true);
   const [speaking, setSpeaking] = useState(false);
+  const [flipDir, setFlipDir] = useState<'next' | 'prev' | null>(null);
   const wakeLock = useWakeLock();
+  const swipeStartRef = useRef<{ x: number; y: number } | null>(null);
+  const swipedRef = useRef(false);
 
   useEffect(() => {
     return () => stopSpeaking();
@@ -222,6 +225,9 @@ export function EpubReader({
 
   const goChapter = (idx: number) => {
     const safe = Math.max(0, Math.min(chapters.length - 1, idx));
+    if (safe !== chapterIdx) {
+      setFlipDir(safe > chapterIdx ? 'next' : 'prev');
+    }
     setChapterIdx(safe);
     onProgress(safe, chapters.length || 1);
   };
@@ -578,9 +584,50 @@ export function EpubReader({
 
         {/* Chapter body (tap anywhere to toggle clean reading mode) */}
         <main
-          className="min-h-0 flex-1 overflow-y-auto"
+          className="min-h-0 flex-1 overflow-y-auto touch-pan-y"
           onClick={() => {
+            if (swipedRef.current) {
+              swipedRef.current = false;
+              return;
+            }
             if (drawerOpen === 'none') setChromeVisible((v) => !v);
+          }}
+          onTouchStart={(e) => {
+            swipedRef.current = false;
+            if (drawerOpen !== 'none' || e.touches.length !== 1) return;
+            swipeStartRef.current = { x: e.touches[0].clientX, y: e.touches[0].clientY };
+          }}
+          onTouchEnd={(e) => {
+            const start = swipeStartRef.current;
+            swipeStartRef.current = null;
+            if (!start || drawerOpen !== 'none' || !chapters.length) return;
+            const end = e.changedTouches[0];
+            if (!end) return;
+            const dx = end.clientX - start.x;
+            const dy = end.clientY - start.y;
+            if (Math.abs(dx) > 50 && Math.abs(dx) > Math.abs(dy) * 1.4) {
+              swipedRef.current = true;
+              if (dx < 0 && chapterIdx < chapters.length - 1) goChapter(chapterIdx + 1);
+              if (dx > 0 && chapterIdx > 0) goChapter(chapterIdx - 1);
+            }
+          }}
+          onPointerDown={(e) => {
+            if (e.pointerType !== 'mouse' || e.button !== 0 || drawerOpen !== 'none') return;
+            swipedRef.current = false;
+            swipeStartRef.current = { x: e.clientX, y: e.clientY };
+          }}
+          onPointerUp={(e) => {
+            if (e.pointerType !== 'mouse') return;
+            const start = swipeStartRef.current;
+            swipeStartRef.current = null;
+            if (!start || drawerOpen !== 'none' || !chapters.length) return;
+            const dx = e.clientX - start.x;
+            const dy = e.clientY - start.y;
+            if (Math.abs(dx) > 65 && Math.abs(dx) > Math.abs(dy) * 1.4) {
+              swipedRef.current = true;
+              if (dx < 0 && chapterIdx < chapters.length - 1) goChapter(chapterIdx + 1);
+              if (dx > 0 && chapterIdx > 0) goChapter(chapterIdx - 1);
+            }
           }}
         >
           {loading ? (
@@ -601,16 +648,24 @@ export function EpubReader({
               </button>
             </div>
           ) : current ? (
-            <article
-              className="mx-auto max-w-3xl py-6 sm:py-12"
-              style={{
-                paddingLeft: `clamp(16px, 4vw, ${settings.epubMargin}px)`,
-                paddingRight: `clamp(16px, 4vw, ${settings.epubMargin}px)`,
-                fontFamily: settings.epubFontFamily === 'serif' ? 'Fraunces, Georgia, serif' : 'Plus Jakarta Sans, sans-serif',
-                fontSize: settings.epubFontSize,
-                lineHeight: settings.epubLineHeight,
-              }}
-            >
+            <div className="dv-book-stage relative min-h-full w-full">
+              <div
+                aria-hidden="true"
+                className="dv-book-spine-shadow pointer-events-none fixed inset-y-0 left-0 z-10 w-8"
+              />
+              <article
+                key={chapterIdx}
+                className={`mx-auto max-w-3xl rounded-xl border border-transparent py-6 sm:my-4 sm:border-black/10 sm:shadow-[0_18px_45px_rgba(0,0,0,0.14)] sm:py-12 dark:sm:border-white/10 dark:sm:shadow-[0_22px_55px_rgba(0,0,0,0.45)] ${
+                  flipDir === 'next' ? 'dv-page-flip-next' : flipDir === 'prev' ? 'dv-page-flip-prev' : ''
+                }`}
+                style={{
+                  paddingLeft: `clamp(16px, 4vw, ${settings.epubMargin}px)`,
+                  paddingRight: `clamp(16px, 4vw, ${settings.epubMargin}px)`,
+                  fontFamily: settings.epubFontFamily === 'serif' ? 'Fraunces, Georgia, serif' : 'Plus Jakarta Sans, sans-serif',
+                  fontSize: settings.epubFontSize,
+                  lineHeight: settings.epubLineHeight,
+                }}
+              >
               {current.blocks.map((b, i) => {
                 if (b.tag === 'h1') {
                   return (
@@ -677,7 +732,8 @@ export function EpubReader({
                   Next <ChevronRight className="h-4 w-4" />
                 </button>
               </div>
-            </article>
+              </article>
+            </div>
           ) : null}
         </main>
       </div>

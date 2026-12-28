@@ -55,11 +55,27 @@ fun ToolsScreen(viewModel: DocvexaViewModel) {
 
     fun sharePdf(file: File) = shareExport(file, "application/pdf")
 
+    fun shareMultiplePdfs(files: List<File>) {
+        if (files.size == 1) {
+            sharePdf(files.first())
+            return
+        }
+        val uris = ArrayList(files.map {
+            FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", it)
+        })
+        val intent = Intent(Intent.ACTION_SEND_MULTIPLE).apply {
+            type = "application/pdf"
+            putParcelableArrayListExtra(Intent.EXTRA_STREAM, uris)
+            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        }
+        context.startActivity(Intent.createChooser(intent, "Share ${files.size} Split PDFs"))
+    }
+
     val mergePicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { uris ->
         if (uris.isNotEmpty()) viewModel.mergePdfs(uris, ::sharePdf)
     }
     val splitPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
-        if (uri != null) viewModel.splitPdf(uri, ::sharePdf)
+        if (uri != null) viewModel.splitPdf(uri, ::shareMultiplePdfs)
     }
     val extractPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         if (uri != null) pendingExtractUri = uri
@@ -175,7 +191,7 @@ fun ToolsScreen(viewModel: DocvexaViewModel) {
                 TextButton(onClick = {
                     val target = uri
                     pendingExtractUri = null
-                    viewModel.extractPages(target, rangeInput, 500, ::sharePdf)
+                    viewModel.extractPages(target, rangeInput, ::sharePdf)
                 }) { Text("Extract") }
             },
             dismissButton = { TextButton(onClick = { pendingExtractUri = null }) { Text("Cancel") } }

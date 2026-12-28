@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   ArrowLeft,
   Copy,
@@ -20,6 +20,8 @@ interface TextAndImageReaderProps {
   data: ArrayBuffer;
   initialTheme: ReaderTheme;
   onBack: () => void;
+  onPrevDoc?: () => void;
+  onNextDoc?: () => void;
   onToast: (tone: 'success' | 'error' | 'info', title: string, detail?: string) => void;
 }
 
@@ -28,6 +30,8 @@ export function TextAndImageReader({
   data,
   initialTheme,
   onBack,
+  onPrevDoc,
+  onNextDoc,
   onToast,
 }: TextAndImageReaderProps) {
   const [theme, setTheme] = useState<ReaderTheme>(initialTheme);
@@ -38,6 +42,8 @@ export function TextAndImageReader({
   const [imageUrl, setImageUrl] = useState<string | null>(null);
   const [chromeVisible, setChromeVisible] = useState(true);
   const [speaking, setSpeaking] = useState(false);
+  const swipeStartRef = useRef<{ x: number; y: number } | null>(null);
+  const swipedRef = useRef(false);
 
   const isImage = doc.category === 'image';
 
@@ -238,8 +244,41 @@ export function TextAndImageReader({
       )}
 
       <main
-        className="min-h-0 flex-1 overflow-auto p-3 sm:p-10"
-        onClick={() => setChromeVisible((v) => !v)}
+        className={`min-h-0 flex-1 overflow-auto p-3 sm:p-10 ${isImage && zoom <= 1.05 ? 'touch-pan-y select-none' : ''}`}
+        onClick={() => {
+          if (swipedRef.current) {
+            swipedRef.current = false;
+            return;
+          }
+          setChromeVisible((v) => !v);
+        }}
+        onTouchStart={(e) => {
+          swipedRef.current = false;
+          if (e.touches.length !== 1) return;
+          if (isImage && zoom > 1.05) return;
+          swipeStartRef.current = { x: e.touches[0].clientX, y: e.touches[0].clientY };
+        }}
+        onTouchEnd={(e) => {
+          const start = swipeStartRef.current;
+          swipeStartRef.current = null;
+          if (!start) return;
+          const end = e.changedTouches[0];
+          if (!end) return;
+          const dx = end.clientX - start.x;
+          const dy = end.clientY - start.y;
+          if (Math.abs(dx) > 55 && Math.abs(dx) > Math.abs(dy) * 1.4) {
+            if (isImage && dx < 0 && onNextDoc) {
+              swipedRef.current = true;
+              onNextDoc();
+            } else if (isImage && dx > 0 && onPrevDoc) {
+              swipedRef.current = true;
+              onPrevDoc();
+            } else if (start.x < 36 && dx > 75) {
+              swipedRef.current = true;
+              onBack();
+            }
+          }
+        }}
       >
         {isImage ? (
           <div className="flex min-h-full items-center justify-center">

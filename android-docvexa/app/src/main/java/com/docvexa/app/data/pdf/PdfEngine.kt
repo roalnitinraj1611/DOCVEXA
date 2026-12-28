@@ -30,6 +30,40 @@ data class PdfStroke(
  */
 class PdfEngine(private val context: Context) {
 
+    suspend fun getPageCount(uri: Uri): Int = withContext(Dispatchers.IO) {
+        runCatching {
+            context.contentResolver.openFileDescriptor(uri, "r")?.use { pfd ->
+                PdfRenderer(pfd).use { renderer -> renderer.pageCount }
+            } ?: 0
+        }.getOrDefault(0)
+    }
+
+    /**
+     * Two-pass image decoder with inSampleSize so 12MP-50MP camera photos
+     * never trigger OutOfMemoryError when viewed or converted to PDF.
+     */
+    fun decodeSampledBitmap(uri: Uri, maxDimPx: Int = 2048): Bitmap? {
+        return runCatching {
+            val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+            context.contentResolver.openInputStream(uri)?.use {
+                BitmapFactory.decodeStream(it, null, bounds)
+            }
+            if (bounds.outWidth <= 0 || bounds.outHeight <= 0) return@runCatching null
+            var sample = 1
+            var longest = maxOf(bounds.outWidth, bounds.outHeight)
+            while (longest / sample > maxDimPx) {
+                sample *= 2
+            }
+            val opts = BitmapFactory.Options().apply {
+                inSampleSize = sample
+                inPreferredConfig = Bitmap.Config.ARGB_8888
+            }
+            context.contentResolver.openInputStream(uri)?.use {
+                BitmapFactory.decodeStream(it, null, opts)
+            }
+        }.getOrNull()
+    }
+
     suspend fun renderPage(
         uri: Uri,
         pageIndex: Int,
@@ -74,6 +108,7 @@ class PdfEngine(private val context: Context) {
                     }
                 }
             }
+            require(outPageNum > 1) { "No readable PDF pages found in the selected files." }
             FileOutputStream(outFile).use { outputDoc.writeTo(it) }
         } finally {
             outputDoc.close()
@@ -89,9 +124,12 @@ class PdfEngine(private val context: Context) {
         val outFile = createExportFile("$outputName.pdf")
         val outputDoc = PdfDocument()
         try {
-            context.contentResolver.openFileDescriptor(uri, "r")?.use { pfd ->
-                PdfRenderer(pfd).use { renderer ->
-                    val valid = pages1Based.filter { it in 1..renderer.pageCount }
+            val pfd = context.contentResolver.openFileDescriptor(uri, "r")
+                ?: error("Unable to open selected PDF.")
+            pfd.use {
+                PdfRenderer(it).use { renderer ->
+                    val valid = pages1Based.filter { p -> p in 1..renderer.pageCount }
+                    require(valid.isNotEmpty()) { "Selected page range is outside this PDF (1–${renderer.pageCount})." }
                     valid.forEachIndexed { idx, pNum ->
                         renderer.openPage(pNum - 1).use { src ->
                             val bmp = renderForPrint(src, 2f)
@@ -113,8 +151,10 @@ class PdfEngine(private val context: Context) {
 
     suspend fun splitIntoSinglePages(uri: Uri, baseName: String): List<File> = withContext(Dispatchers.IO) {
         val outputs = mutableListOf<File>()
-        context.contentResolver.openFileDescriptor(uri, "r")?.use { pfd ->
-            PdfRenderer(pfd).use { renderer ->
+        val pfd = context.contentResolver.openFileDescriptor(uri, "r")
+            ?: error("Unable to open selected PDF.")
+        pfd.use {
+            PdfRenderer(it).use { renderer ->
                 for (i in 0 until renderer.pageCount) {
                     val outFile = createExportFile("${baseName}_page_${i + 1}.pdf")
                     val doc = PdfDocument()
@@ -146,8 +186,10 @@ class PdfEngine(private val context: Context) {
         val outFile = createExportFile("$outputName.pdf")
         val outputDoc = PdfDocument()
         try {
-            context.contentResolver.openFileDescriptor(uri, "r")?.use { pfd ->
-                PdfRenderer(pfd).use { renderer ->
+            val pfd = context.contentResolver.openFileDescriptor(uri, "r")
+                ?: error("Unable to open selected PDF.")
+            pfd.use {
+                PdfRenderer(it).use { renderer ->
                     for (i in 0 until renderer.pageCount) {
                         renderer.openPage(i).use { src ->
                             val bmp = renderForPrint(src, qualityScale.coerceIn(0.8f, 1.8f))
@@ -171,8 +213,10 @@ class PdfEngine(private val context: Context) {
         val outFile = createExportFile("$outputName.pdf")
         val outputDoc = PdfDocument()
         try {
-            context.contentResolver.openFileDescriptor(uri, "r")?.use { pfd ->
-                PdfRenderer(pfd).use { renderer ->
+            val pfd = context.contentResolver.openFileDescriptor(uri, "r")
+                ?: error("Unable to open selected PDF.")
+            pfd.use {
+                PdfRenderer(it).use { renderer ->
                     for (i in 0 until renderer.pageCount) {
                         renderer.openPage(i).use { src ->
                             val bmp = renderForPrint(src, 2f)
@@ -212,8 +256,10 @@ class PdfEngine(private val context: Context) {
             textAlign = Paint.Align.CENTER
         }
         try {
-            context.contentResolver.openFileDescriptor(uri, "r")?.use { pfd ->
-                PdfRenderer(pfd).use { renderer ->
+            val pfd = context.contentResolver.openFileDescriptor(uri, "r")
+                ?: error("Unable to open selected PDF.")
+            pfd.use {
+                PdfRenderer(it).use { renderer ->
                     for (i in 0 until renderer.pageCount) {
                         renderer.openPage(i).use { src ->
                             val bmp = renderForPrint(src, 2f)
@@ -245,8 +291,10 @@ class PdfEngine(private val context: Context) {
         val outFile = createExportFile("$outputName.pdf")
         val outputDoc = PdfDocument()
         try {
-            context.contentResolver.openFileDescriptor(uri, "r")?.use { pfd ->
-                PdfRenderer(pfd).use { renderer ->
+            val pfd = context.contentResolver.openFileDescriptor(uri, "r")
+                ?: error("Unable to open selected PDF.")
+            pfd.use {
+                PdfRenderer(it).use { renderer ->
                     for (i in 0 until renderer.pageCount) {
                         renderer.openPage(i).use { src ->
                             val bmp = renderForPrint(src, 2f)
@@ -306,24 +354,25 @@ class PdfEngine(private val context: Context) {
             }
         } else null
         try {
+            var written = 0
             imageUris.forEachIndexed { idx, uri ->
-                context.contentResolver.openInputStream(uri)?.use { stream ->
-                    val bmp = BitmapFactory.decodeStream(stream) ?: return@use
-                    val pageWidth = 595
-                    val pageHeight = 842
-                    val info = PdfDocument.PageInfo.Builder(pageWidth, pageHeight, idx + 1).create()
-                    val page = doc.startPage(info)
-                    page.canvas.drawColor(Color.WHITE)
-                    val ratio = minOf((pageWidth - 48f) / bmp.width, (pageHeight - 48f) / bmp.height)
-                    val drawW = (bmp.width * ratio).toInt()
-                    val drawH = (bmp.height * ratio).toInt()
-                    val scaled = Bitmap.createScaledBitmap(bmp, drawW, drawH, true)
-                    page.canvas.drawBitmap(scaled, (pageWidth - drawW) / 2f, (pageHeight - drawH) / 2f, scanPaint)
-                    doc.finishPage(page)
-                    bmp.recycle()
-                    scaled.recycle()
-                }
+                val bmp = decodeSampledBitmap(uri, maxDimPx = 1800) ?: return@forEachIndexed
+                val pageWidth = 595
+                val pageHeight = 842
+                val info = PdfDocument.PageInfo.Builder(pageWidth, pageHeight, idx + 1).create()
+                val page = doc.startPage(info)
+                page.canvas.drawColor(Color.WHITE)
+                val ratio = minOf((pageWidth - 48f) / bmp.width, (pageHeight - 48f) / bmp.height)
+                val drawW = (bmp.width * ratio).toInt().coerceAtLeast(1)
+                val drawH = (bmp.height * ratio).toInt().coerceAtLeast(1)
+                val scaled = Bitmap.createScaledBitmap(bmp, drawW, drawH, true)
+                page.canvas.drawBitmap(scaled, (pageWidth - drawW) / 2f, (pageHeight - drawH) / 2f, scanPaint)
+                doc.finishPage(page)
+                bmp.recycle()
+                if (scaled !== bmp) scaled.recycle()
+                written++
             }
+            require(written > 0) { "No readable images found to convert." }
             FileOutputStream(outFile).use { doc.writeTo(it) }
         } finally {
             doc.close()
@@ -351,8 +400,10 @@ class PdfEngine(private val context: Context) {
             strokeJoin = Paint.Join.ROUND
         }
         try {
-            context.contentResolver.openFileDescriptor(uri, "r")?.use { pfd ->
-                PdfRenderer(pfd).use { renderer ->
+            val pfd = context.contentResolver.openFileDescriptor(uri, "r")
+                ?: error("Unable to open selected PDF.")
+            pfd.use {
+                PdfRenderer(it).use { renderer ->
                     val targetIdx = if (pageIndex1Based in 1..renderer.pageCount) {
                         pageIndex1Based - 1
                     } else {
@@ -402,8 +453,10 @@ class PdfEngine(private val context: Context) {
             textAlign = Paint.Align.CENTER
         }
         try {
-            context.contentResolver.openFileDescriptor(uri, "r")?.use { pfd ->
-                PdfRenderer(pfd).use { renderer ->
+            val pfd = context.contentResolver.openFileDescriptor(uri, "r")
+                ?: error("Unable to open selected PDF.")
+            pfd.use {
+                PdfRenderer(it).use { renderer ->
                     val total = renderer.pageCount
                     for (i in 0 until total) {
                         renderer.openPage(i).use { src ->
@@ -438,8 +491,10 @@ class PdfEngine(private val context: Context) {
             colorFilter = ColorMatrixColorFilter(grayMatrix)
         }
         try {
-            context.contentResolver.openFileDescriptor(uri, "r")?.use { pfd ->
-                PdfRenderer(pfd).use { renderer ->
+            val pfd = context.contentResolver.openFileDescriptor(uri, "r")
+                ?: error("Unable to open selected PDF.")
+            pfd.use {
+                PdfRenderer(it).use { renderer ->
                     for (i in 0 until renderer.pageCount) {
                         renderer.openPage(i).use { src ->
                             val bmp = renderForPrint(src, 1.5f)
@@ -473,8 +528,10 @@ class PdfEngine(private val context: Context) {
             strokeWidth = 0.8f
         }
         try {
-            context.contentResolver.openFileDescriptor(uri, "r")?.use { pfd ->
-                PdfRenderer(pfd).use { renderer ->
+            val pfd = context.contentResolver.openFileDescriptor(uri, "r")
+                ?: error("Unable to open selected PDF.")
+            pfd.use {
+                PdfRenderer(it).use { renderer ->
                     var sheetNum = 1
                     var i = 0
                     while (i < renderer.pageCount) {
