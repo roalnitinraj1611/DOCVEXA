@@ -104,12 +104,14 @@ fun LibraryScreen(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.SpaceBetween
         ) {
-            Column {
-                Text("Library", style = MaterialTheme.typography.headlineLarge)
+            Column(modifier = Modifier.weight(1f).padding(end = 8.dp)) {
+                Text("Library", style = MaterialTheme.typography.headlineLarge, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 Text(
                     "${filtered.size} items · Local SAF storage",
                     style = MaterialTheme.typography.labelMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
                 )
             }
             Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -120,7 +122,14 @@ fun LibraryScreen(
                     )
                 }
                 OutlinedButton(
-                    onClick = { folderPicker.launch(null) },
+                    onClick = {
+                        runCatching { folderPicker.launch(null) }
+                            .onFailure {
+                                viewModel.reportScanMessage(
+                                    "Folder picker is unavailable on this device. Tap 'Add' to pick PDFs directly."
+                                )
+                            }
+                    },
                     shape = RoundedCornerShape(14.dp),
                     contentPadding = PaddingValues(horizontal = 10.dp, vertical = 8.dp)
                 ) {
@@ -130,16 +139,22 @@ fun LibraryScreen(
                 }
                 Button(
                     onClick = {
-                        filePicker.launch(
-                            arrayOf(
-                                "application/pdf",
-                                "application/epub+zip",
-                                "text/plain",
-                                "text/csv",
-                                "image/*",
-                                "*/*"
+                        runCatching {
+                            filePicker.launch(
+                                arrayOf(
+                                    "application/pdf",
+                                    "application/epub+zip",
+                                    "text/plain",
+                                    "text/csv",
+                                    "image/*"
+                                )
                             )
-                        )
+                        }.onFailure {
+                            runCatching { filePicker.launch(arrayOf("*/*")) }
+                                .onFailure {
+                                    viewModel.reportScanMessage("No file picker app found on this device.")
+                                }
+                        }
                     },
                     shape = RoundedCornerShape(14.dp),
                     contentPadding = PaddingValues(horizontal = 10.dp, vertical = 8.dp)

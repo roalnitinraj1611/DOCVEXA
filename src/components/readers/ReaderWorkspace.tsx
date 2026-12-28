@@ -87,6 +87,7 @@ export function ReaderWorkspace({
     sessionStartRef.current = Date.now();
     lastTickRef.current = Date.now();
     accumulatedSecRef.current = 0;
+    pagesTouchedRef.current = new Set([doc.currentPage || 1]);
 
     const flushDelta = () => {
       const now = Date.now();

@@ -50,6 +50,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.core.content.ContextCompat
 import androidx.core.content.FileProvider
 import com.docvexa.app.data.local.ReadingSessionEntity
 import com.docvexa.app.data.pdf.PdfStroke
@@ -106,46 +107,59 @@ fun PdfReaderScreen(
 
     val activity = context as? Activity
     val tts = remember(context) {
-        var engine: TextToSpeech? = null
-        engine = TextToSpeech(context) { status ->
-            if (status == TextToSpeech.SUCCESS) {
-                engine?.language = Locale.getDefault()
+        runCatching {
+            var engine: TextToSpeech? = null
+            engine = TextToSpeech(context) { status ->
+                if (status == TextToSpeech.SUCCESS) {
+                    runCatching { engine?.language = Locale.getDefault() }
+                }
             }
-        }
-        engine
+            engine
+        }.getOrNull()
     }
 
     DisposableEffect(keepScreenOn, activity) {
-        if (keepScreenOn) activity?.window?.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
-        else activity?.window?.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        runCatching {
+            if (keepScreenOn) activity?.window?.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+            else activity?.window?.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        }
         onDispose {
-            activity?.window?.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+            runCatching {
+                activity?.window?.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+            }
         }
     }
 
     DisposableEffect(orientationMode, activity) {
-        activity?.requestedOrientation = when (orientationMode) {
-            1 -> ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
-            2 -> ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
-            else -> ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
+        runCatching {
+            activity?.requestedOrientation = when (orientationMode) {
+                1 -> ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
+                2 -> ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
+                else -> ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
+            }
         }
         onDispose {
-            activity?.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
+            runCatching {
+                activity?.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
+            }
         }
     }
 
     DisposableEffect(tts) {
-        tts.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
-            override fun onStart(utteranceId: String?) {}
-            override fun onDone(utteranceId: String?) { speaking = false }
-            @Deprecated("Deprecated in Java")
-            override fun onError(utteranceId: String?) { speaking = false }
-            override fun onError(utteranceId: String?, errorCode: Int) { speaking = false }
-        })
+        val mainExecutor = ContextCompat.getMainExecutor(context)
+        runCatching {
+            tts?.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
+                override fun onStart(utteranceId: String?) {}
+                override fun onDone(utteranceId: String?) { mainExecutor.execute { speaking = false } }
+                @Deprecated("Deprecated in Java")
+                override fun onError(utteranceId: String?) { mainExecutor.execute { speaking = false } }
+                override fun onError(utteranceId: String?, errorCode: Int) { mainExecutor.execute { speaking = false } }
+            })
+        }
         onDispose {
             runCatching {
-                tts.stop()
-                tts.shutdown()
+                tts?.stop()
+                tts?.shutdown()
             }
         }
     }
@@ -161,10 +175,10 @@ fun PdfReaderScreen(
     val scope = rememberCoroutineScope()
 
     // Separate non-destructive annotation strokes per page (in-memory + exportable via flatten)
-    val strokesMap = remember { mutableStateMapOf<Int, MutableList<PdfStroke>>() }
-    var activePoints by remember { mutableStateOf<List<Pair<Float, Float>>>(emptyList()) }
+    val strokesMap = remember(doc?.id) { mutableStateMapOf<Int, MutableList<PdfStroke>>() }
+    var activePoints by remember(doc?.id) { mutableStateOf<List<Pair<Float, Float>>>(emptyList()) }
 
-    val sessionStart = remember { System.currentTimeMillis() }
+    val sessionStart = remember(doc?.id) { System.currentTimeMillis() }
 
     LaunchedEffect(pagerState, horizontalMode, doc?.id) {
         if (horizontalMode && doc?.category == "pdf") {
@@ -186,15 +200,19 @@ fun PdfReaderScreen(
         if (doc == null) return@LaunchedEffect
         val uri = Uri.parse(doc.uri)
         if (speaking) {
-            runCatching { tts.stop() }
+            runCatching { tts?.stop() }
             speaking = false
         }
         if (horizontalMode && scale != 1f) {
             scale = 1f
         }
+        if (activePoints.isNotEmpty()) activePoints = emptyList()
         when (doc.category) {
             "pdf" -> {
                 bitmap = viewModel.pdfEngine.renderPage(uri, pageIndex)
+                // Evict far-away rendered pages so 100+ page PDFs never trigger OutOfMemoryError
+                val staleKeys = pageBitmaps.keys.filter { (it - pageIndex).absoluteValue > 3 }
+                staleKeys.forEach { pageBitmaps.remove(it) }
                 viewModel.saveProgress(doc.id, pageIndex, doc.pageCount)
             }
             "text", "excel" -> {
@@ -234,13 +252,15 @@ fun PdfReaderScreen(
     }
 
     fun shareFile(file: File) {
-        val uri = FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", file)
-        val intent = Intent(Intent.ACTION_SEND).apply {
-            type = "application/pdf"
-            putExtra(Intent.EXTRA_STREAM, uri)
-            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        runCatching {
+            val uri = FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", file)
+            val intent = Intent(Intent.ACTION_SEND).apply {
+                type = "application/pdf"
+                putExtra(Intent.EXTRA_STREAM, uri)
+                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            }
+            context.startActivity(Intent.createChooser(intent, "Export Annotated PDF"))
         }
-        context.startActivity(Intent.createChooser(intent, "Export Annotated PDF"))
     }
 
     val bg = when (paperMode) {
@@ -288,17 +308,19 @@ fun PdfReaderScreen(
                         if (doc?.category == "pdf") {
                             IconButton(onClick = {
                                 if (speaking) {
-                                    tts.stop()
+                                    runCatching { tts?.stop() }
                                     speaking = false
-                                } else {
+                                } else if (tts != null) {
                                     scope.launch {
                                         val pageNum = pageIndex + 1
                                         val extracted = runCatching {
                                             viewModel.pdfEngine.extractTextFromPdf(Uri.parse(doc.uri), pageNum, pageNum)
                                         }.getOrDefault("")
                                         if (extracted.isNotBlank()) {
-                                            tts.speak(extracted.take(3500), TextToSpeech.QUEUE_FLUSH, null, "docvexa_pdf_tts")
-                                            speaking = true
+                                            val ok = runCatching {
+                                                tts.speak(extracted.take(3500), TextToSpeech.QUEUE_FLUSH, null, "docvexa_pdf_tts")
+                                            }.isSuccess
+                                            speaking = ok
                                         }
                                     }
                                 }
@@ -566,57 +588,61 @@ fun PdfReaderScreen(
                     }
                 }
                 doc.category == "image" && imageBitmap != null -> {
-                    val siblingImages = remember(docs) { docs.filter { it.category == "image" } }
-                    val imgIdx = siblingImages.indexOfFirst { it.id == doc.id }
-                    var dragSum by remember(doc.id) { mutableFloatStateOf(0f) }
-                    Image(
-                        bitmap = imageBitmap!!.asImageBitmap(),
-                        contentDescription = doc.title,
-                        contentScale = ContentScale.Fit,
-                        modifier = Modifier
-                            .fillMaxSize()
-                            .pointerInput(doc.id) {
-                                detectTapGestures(
-                                    onTap = { chromeVisible = !chromeVisible },
-                                    onDoubleTap = { scale = if (scale > 1.2f) 1f else 2f }
-                                )
-                            }
-                            .pointerInput(doc.id, scale, imgIdx, siblingImages.size) {
-                                if (scale <= 1.05f && siblingImages.size > 1) {
-                                    detectHorizontalDragGestures(
-                                        onDragStart = { dragSum = 0f },
-                                        onHorizontalDrag = { _, delta -> dragSum += delta },
-                                        onDragEnd = {
-                                            if (dragSum < -110f && imgIdx in 0 until siblingImages.lastIndex) {
-                                                onOpenDoc(siblingImages[imgIdx + 1].id)
-                                            } else if (dragSum > 110f && imgIdx > 0) {
-                                                onOpenDoc(siblingImages[imgIdx - 1].id)
-                                            }
-                                            dragSum = 0f
-                                        }
+                    val bmp = imageBitmap
+                    if (bmp != null) {
+                        val siblingImages = remember(docs) { docs.filter { it.category == "image" } }
+                        val imgIdx = siblingImages.indexOfFirst { it.id == doc.id }
+                        var dragSum by remember(doc.id) { mutableFloatStateOf(0f) }
+                        Image(
+                            bitmap = bmp.asImageBitmap(),
+                            contentDescription = doc.title,
+                            contentScale = ContentScale.Fit,
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .pointerInput(doc.id) {
+                                    detectTapGestures(
+                                        onTap = { chromeVisible = !chromeVisible },
+                                        onDoubleTap = { scale = if (scale > 1.2f) 1f else 2f }
                                     )
                                 }
-                            }
-                            .pointerInput(doc.id, scale) {
-                                awaitEachGesture {
-                                    var currentScale = scale
-                                    do {
-                                        val event = awaitPointerEvent()
-                                        if (event.changes.count { it.pressed } >= 2) {
-                                            val zoomChange = event.calculateZoom()
-                                            if (zoomChange != 1f) {
-                                                currentScale = (currentScale * zoomChange).coerceIn(0.8f, 4f)
-                                                scale = currentScale
-                                                event.changes.forEach { it.consume() }
+                                .pointerInput(doc.id, scale, imgIdx, siblingImages.size) {
+                                    if (scale <= 1.05f && siblingImages.size > 1) {
+                                        detectHorizontalDragGestures(
+                                            onDragStart = { dragSum = 0f },
+                                            onHorizontalDrag = { _, delta -> dragSum += delta },
+                                            onDragEnd = {
+                                                if (dragSum < -110f && imgIdx in 0 until siblingImages.lastIndex) {
+                                                    onOpenDoc(siblingImages[imgIdx + 1].id)
+                                                } else if (dragSum > 110f && imgIdx > 0) {
+                                                    onOpenDoc(siblingImages[imgIdx - 1].id)
+                                                }
+                                                dragSum = 0f
                                             }
-                                        }
-                                    } while (event.changes.any { it.pressed })
+                                        )
+                                    }
                                 }
-                            }
-                            .graphicsLayer(scaleX = scale, scaleY = scale)
-                    )
+                                .pointerInput(doc.id, scale) {
+                                    awaitEachGesture {
+                                        var currentScale = scale
+                                        do {
+                                            val event = awaitPointerEvent()
+                                            if (event.changes.count { it.pressed } >= 2) {
+                                                val zoomChange = event.calculateZoom()
+                                                if (zoomChange != 1f) {
+                                                    currentScale = (currentScale * zoomChange).coerceIn(0.8f, 4f)
+                                                    scale = currentScale
+                                                    event.changes.forEach { it.consume() }
+                                                }
+                                            }
+                                        } while (event.changes.any { it.pressed })
+                                    }
+                                }
+                                .graphicsLayer(scaleX = scale, scaleY = scale)
+                        )
+                    }
                 }
                 textContent != null -> {
+                    val bodyText = textContent ?: ""
                     Column(
                         modifier = Modifier
                             .fillMaxSize()
@@ -630,13 +656,15 @@ fun PdfReaderScreen(
                                 OutlinedButton(onClick = { textSizeSp = (textSizeSp + 1f).coerceAtMost(26f) }) { Text("A+") }
                                 OutlinedButton(onClick = {
                                     if (speaking) {
-                                        tts.stop()
+                                        runCatching { tts?.stop() }
                                         speaking = false
-                                    } else {
-                                        val sample = textContent.orEmpty().take(3500)
+                                    } else if (tts != null) {
+                                        val sample = bodyText.take(3500)
                                         if (sample.isNotBlank()) {
-                                            tts.speak(sample, TextToSpeech.QUEUE_FLUSH, null, "docvexa_tts")
-                                            speaking = true
+                                            val ok = runCatching {
+                                                tts.speak(sample, TextToSpeech.QUEUE_FLUSH, null, "docvexa_tts")
+                                            }.isSuccess
+                                            speaking = ok
                                         }
                                     }
                                 }) { Text(if (speaking) "Stop" else "Read Aloud") }
@@ -644,7 +672,7 @@ fun PdfReaderScreen(
                             Spacer(Modifier.height(12.dp))
                         }
                         Text(
-                            text = textContent!!,
+                            text = bodyText,
                             color = fg,
                             fontFamily = if (doc.extension == "csv") FontFamily.Monospace else FontFamily.SansSerif,
                             fontSize = textSizeSp.sp,
@@ -818,12 +846,16 @@ private fun PdfPageItem(
                         if (drawTool == DrawTool.PEN || drawTool == DrawTool.HIGHLIGHTER) {
                             detectDragGestures(
                                 onDragStart = { start ->
-                                    val norm = (start.x / size.width) to (start.y / size.height)
+                                    val w = size.width.toFloat().coerceAtLeast(1f)
+                                    val h = size.height.toFloat().coerceAtLeast(1f)
+                                    val norm = (start.x / w) to (start.y / h)
                                     onActivePointsChange(listOf(norm))
                                 },
                                 onDrag = { change, _ ->
                                     change.consume()
-                                    val norm = (change.position.x / size.width) to (change.position.y / size.height)
+                                    val w = size.width.toFloat().coerceAtLeast(1f)
+                                    val h = size.height.toFloat().coerceAtLeast(1f)
+                                    val norm = (change.position.x / w) to (change.position.y / h)
                                     onActivePointsChange(latestActivePoints + norm)
                                 },
                                 onDragEnd = {

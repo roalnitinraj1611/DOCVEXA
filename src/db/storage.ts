@@ -254,7 +254,12 @@ export const db = {
     } catch {
       // ignore fallback
     }
-    const savedTheme = localStorage.getItem('docvexa_theme');
+    let savedTheme: string | null = null;
+    try {
+      savedTheme = localStorage.getItem('docvexa_theme');
+    } catch {
+      // ignore storage restrictions
+    }
     return {
       ...DEFAULT_SETTINGS,
       theme: savedTheme === 'light' ? 'light' : 'dark',
@@ -262,7 +267,11 @@ export const db = {
   },
 
   async saveSettings(settings: AppSettings): Promise<void> {
-    localStorage.setItem('docvexa_theme', settings.theme);
+    try {
+      localStorage.setItem('docvexa_theme', settings.theme);
+    } catch {
+      // ignore storage restrictions
+    }
     return putOne(STORES.settings, { key: 'app_settings', value: settings });
   },
 

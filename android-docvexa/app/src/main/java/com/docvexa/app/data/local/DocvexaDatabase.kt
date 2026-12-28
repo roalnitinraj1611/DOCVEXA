@@ -30,7 +30,7 @@ abstract class DocvexaDatabase : RoomDatabase() {
                     context.applicationContext,
                     DocvexaDatabase::class.java,
                     "docvexa.db"
-                ).build().also { INSTANCE = it }
+                ).fallbackToDestructiveMigration().build().also { INSTANCE = it }
             }
         }
     }

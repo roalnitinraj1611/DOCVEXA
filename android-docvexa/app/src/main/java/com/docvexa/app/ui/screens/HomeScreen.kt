@@ -29,7 +29,7 @@ fun HomeScreen(
 
     val totalBytes = remember(docs) { docs.sumOf { it.sizeBytes } }
     val totalMin = remember(sessions) { (sessions.sumOf { it.durationSec } / 60L).toInt() }
-    val continueDoc = remember(docs) { docs.maxByOrNull { it.lastOpenedAt ?: 0L } }
+    val continueDoc = remember(docs) { docs.filter { it.lastOpenedAt != null }.maxByOrNull { it.lastOpenedAt ?: 0L } }
 
     LazyColumn(
         modifier = Modifier.fillMaxSize().padding(horizontal = 20.dp),
@@ -78,7 +78,7 @@ fun HomeScreen(
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
                         LinearProgressIndicator(
-                            progress = { continueDoc.scrollProgress.coerceIn(0.05f, 1f) },
+                            progress = { continueDoc.scrollProgress.coerceIn(0f, 1f) },
                             modifier = Modifier.fillMaxWidth(),
                             color = MaterialTheme.colorScheme.primary
                         )

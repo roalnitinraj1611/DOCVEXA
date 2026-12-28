@@ -51,13 +51,22 @@ fun DocvexaNavHost(
     val pagerState = rememberPagerState(initialPage = 0, pageCount = { bottomTabs.size })
     val scope = rememberCoroutineScope()
 
+    fun openReader(docId: Long, replaceCurrent: Boolean = false) {
+        viewModel.markOpened(docId)
+        runCatching {
+            navController.navigate(DocvexaRoute.Reader.path(docId)) {
+                if (replaceCurrent) {
+                    popUpTo(DocvexaRoute.Main.route) { inclusive = false }
+                }
+                launchSingleTop = true
+            }
+        }
+    }
+
     LaunchedEffect(incomingUri) {
         val target = incomingUri ?: return@LaunchedEffect
         viewModel.openExternalUri(target) { docId ->
-            viewModel.markOpened(docId)
-            navController.navigate(DocvexaRoute.Reader.path(docId)) {
-                launchSingleTop = true
-            }
+            openReader(docId)
         }
         onIncomingUriConsumed()
     }
@@ -71,7 +80,7 @@ fun DocvexaNavHost(
                         NavigationBarItem(
                             selected = selected,
                             onClick = {
-                                scope.launch { pagerState.animateScrollToPage(index) }
+                                scope.launch { runCatching { pagerState.animateScrollToPage(index) } }
                             },
                             icon = { Icon(tab.icon, contentDescription = tab.label) },
                             label = { Text(tab.label) }
@@ -95,19 +104,13 @@ fun DocvexaNavHost(
                     when (bottomTabs[page]) {
                         DocvexaRoute.Home -> HomeScreen(
                             viewModel = viewModel,
-                            onOpenDoc = { id ->
-                                viewModel.markOpened(id)
-                                navController.navigate(DocvexaRoute.Reader.path(id))
-                            },
-                            onGoLibrary = { scope.launch { pagerState.animateScrollToPage(1) } },
-                            onGoTools = { scope.launch { pagerState.animateScrollToPage(2) } }
+                            onOpenDoc = { id -> openReader(id) },
+                            onGoLibrary = { scope.launch { runCatching { pagerState.animateScrollToPage(1) } } },
+                            onGoTools = { scope.launch { runCatching { pagerState.animateScrollToPage(2) } } }
                         )
                         DocvexaRoute.Library -> LibraryScreen(
                             viewModel = viewModel,
-                            onOpenDoc = { id ->
-                                viewModel.markOpened(id)
-                                navController.navigate(DocvexaRoute.Reader.path(id))
-                            }
+                            onOpenDoc = { id -> openReader(id) }
                         )
                         DocvexaRoute.Tools -> ToolsScreen(viewModel = viewModel)
                         DocvexaRoute.Stats -> StatsScreen(viewModel = viewModel)
@@ -124,14 +127,12 @@ fun DocvexaNavHost(
                 PdfReaderScreen(
                     docId = docId,
                     viewModel = viewModel,
-                    onBack = { navController.popBackStack() },
-                    onOpenDoc = { nextId ->
-                        viewModel.markOpened(nextId)
-                        navController.navigate(DocvexaRoute.Reader.path(nextId)) {
-                            popUpTo(DocvexaRoute.Main.route) { inclusive = false }
-                            launchSingleTop = true
+                    onBack = {
+                        if (navController.previousBackStackEntry != null) {
+                            runCatching { navController.popBackStack() }
                         }
-                    }
+                    },
+                    onOpenDoc = { nextId -> openReader(nextId, replaceCurrent = true) }
                 )
             }
         }

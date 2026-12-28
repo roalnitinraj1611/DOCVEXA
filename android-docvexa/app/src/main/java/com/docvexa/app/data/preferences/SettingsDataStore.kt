@@ -3,11 +3,14 @@ package com.docvexa.app.data.preferences
 import android.content.Context
 import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.edit
+import androidx.datastore.preferences.core.emptyPreferences
 import androidx.datastore.preferences.core.intPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.map
+import java.io.IOException
 
 private val Context.dataStore by preferencesDataStore(name = "docvexa_settings")
 
@@ -34,18 +37,23 @@ class SettingsDataStore(private val context: Context) {
         val GRID_VIEW = booleanPreferencesKey("library_grid_view")
     }
 
-    val settingsFlow: Flow<UserSettings> = context.dataStore.data.map { prefs ->
-        UserSettings(
-            isDarkTheme = prefs[Keys.DARK_THEME] ?: true,
-            readerPaperMode = prefs[Keys.READER_PAPER] ?: "dark",
-            defaultSort = prefs[Keys.DEFAULT_SORT] ?: "recent",
-            dailyGoalMinutes = prefs[Keys.DAILY_GOAL] ?: 30,
-            onboardingCompleted = prefs[Keys.ONBOARDING_DONE] ?: false,
-            appLockEnabled = prefs[Keys.APP_LOCK] ?: false,
-            autoRescanEnabled = prefs[Keys.AUTO_RESCAN] ?: true,
-            libraryGridView = prefs[Keys.GRID_VIEW] ?: false
-        )
-    }
+    val settingsFlow: Flow<UserSettings> = context.dataStore.data
+        .catch { err ->
+            if (err is IOException) emit(emptyPreferences())
+            else emit(emptyPreferences())
+        }
+        .map { prefs ->
+            UserSettings(
+                isDarkTheme = prefs[Keys.DARK_THEME] ?: true,
+                readerPaperMode = prefs[Keys.READER_PAPER] ?: "dark",
+                defaultSort = prefs[Keys.DEFAULT_SORT] ?: "recent",
+                dailyGoalMinutes = prefs[Keys.DAILY_GOAL] ?: 30,
+                onboardingCompleted = prefs[Keys.ONBOARDING_DONE] ?: false,
+                appLockEnabled = prefs[Keys.APP_LOCK] ?: false,
+                autoRescanEnabled = prefs[Keys.AUTO_RESCAN] ?: true,
+                libraryGridView = prefs[Keys.GRID_VIEW] ?: false
+            )
+        }
 
     suspend fun setDarkTheme(dark: Boolean) = context.dataStore.edit { it[Keys.DARK_THEME] = dark }
     suspend fun setReaderPaper(mode: String) = context.dataStore.edit { it[Keys.READER_PAPER] = mode }

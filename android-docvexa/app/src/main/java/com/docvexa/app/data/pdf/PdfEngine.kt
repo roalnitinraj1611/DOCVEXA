@@ -8,6 +8,8 @@ import android.net.Uri
 import com.tom_roush.pdfbox.pdmodel.PDDocument
 import com.tom_roush.pdfbox.text.PDFTextStripper
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import java.io.File
 import java.io.FileOutputStream
@@ -29,13 +31,16 @@ data class PdfStroke(
  * Flatten Annotations, and Images to PDF. Zero paid SDKs, zero cloud dependencies.
  */
 class PdfEngine(private val context: Context) {
+    private val renderMutex = Mutex()
 
     suspend fun getPageCount(uri: Uri): Int = withContext(Dispatchers.IO) {
-        runCatching {
-            context.contentResolver.openFileDescriptor(uri, "r")?.use { pfd ->
-                PdfRenderer(pfd).use { renderer -> renderer.pageCount }
-            } ?: 0
-        }.getOrDefault(0)
+        renderMutex.withLock {
+            runCatching {
+                context.contentResolver.openFileDescriptor(uri, "r")?.use { pfd ->
+                    PdfRenderer(pfd).use { renderer -> renderer.pageCount }
+                } ?: 0
+            }.getOrDefault(0)
+        }
     }
 
     /**
@@ -69,22 +74,24 @@ class PdfEngine(private val context: Context) {
         pageIndex: Int,
         targetWidthPx: Int = 1200
     ): Bitmap? = withContext(Dispatchers.IO) {
-        runCatching {
-            context.contentResolver.openFileDescriptor(uri, "r")?.use { pfd ->
-                PdfRenderer(pfd).use { renderer ->
-                    if (pageIndex !in 0 until renderer.pageCount) return@use null
-                    renderer.openPage(pageIndex).use { page ->
-                        val scale = targetWidthPx.toFloat() / page.width.coerceAtLeast(1)
-                        val w = (page.width * scale).toInt().coerceAtLeast(1)
-                        val h = (page.height * scale).toInt().coerceAtLeast(1)
-                        val bitmap = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
-                        Canvas(bitmap).drawColor(Color.WHITE)
-                        page.render(bitmap, null, null, PdfRenderer.Page.RENDER_MODE_FOR_DISPLAY)
-                        bitmap
+        renderMutex.withLock {
+            runCatching {
+                context.contentResolver.openFileDescriptor(uri, "r")?.use { pfd ->
+                    PdfRenderer(pfd).use { renderer ->
+                        if (pageIndex !in 0 until renderer.pageCount) return@use null
+                        renderer.openPage(pageIndex).use { page ->
+                            val scale = targetWidthPx.toFloat() / page.width.coerceAtLeast(1)
+                            val w = (page.width * scale).toInt().coerceAtLeast(1)
+                            val h = (page.height * scale).toInt().coerceAtLeast(1)
+                            val bitmap = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
+                            Canvas(bitmap).drawColor(Color.WHITE)
+                            page.render(bitmap, null, null, PdfRenderer.Page.RENDER_MODE_FOR_DISPLAY)
+                            bitmap
+                        }
                     }
                 }
-            }
-        }.getOrNull()
+            }.getOrNull()
+        }
     }
 
     suspend fun mergePdfs(uris: List<Uri>, outputName: String): File = withContext(Dispatchers.IO) {
@@ -359,7 +366,7 @@ class PdfEngine(private val context: Context) {
                 val bmp = decodeSampledBitmap(uri, maxDimPx = 1800) ?: return@forEachIndexed
                 val pageWidth = 595
                 val pageHeight = 842
-                val info = PdfDocument.PageInfo.Builder(pageWidth, pageHeight, idx + 1).create()
+                val info = PdfDocument.PageInfo.Builder(pageWidth, pageHeight, written + 1).create()
                 val page = doc.startPage(info)
                 page.canvas.drawColor(Color.WHITE)
                 val ratio = minOf((pageWidth - 48f) / bmp.width, (pageHeight - 48f) / bmp.height)

@@ -41,23 +41,27 @@ class LibraryRescanWorker(
         private const val WORK_NAME = "docvexa_periodic_saf_rescan"
 
         fun schedule(context: Context) {
-            val constraints = Constraints.Builder()
-                .setRequiresBatteryNotLow(true)
-                .build()
+            runCatching {
+                val constraints = Constraints.Builder()
+                    .setRequiresBatteryNotLow(true)
+                    .build()
 
-            val request = PeriodicWorkRequestBuilder<LibraryRescanWorker>(6, TimeUnit.HOURS)
-                .setConstraints(constraints)
-                .build()
+                val request = PeriodicWorkRequestBuilder<LibraryRescanWorker>(6, TimeUnit.HOURS)
+                    .setConstraints(constraints)
+                    .build()
 
-            WorkManager.getInstance(context).enqueueUniquePeriodicWork(
-                WORK_NAME,
-                ExistingPeriodicWorkPolicy.KEEP,
-                request
-            )
+                WorkManager.getInstance(context).enqueueUniquePeriodicWork(
+                    WORK_NAME,
+                    ExistingPeriodicWorkPolicy.KEEP,
+                    request
+                )
+            }
         }
 
         fun cancel(context: Context) {
-            WorkManager.getInstance(context).cancelUniqueWork(WORK_NAME)
+            runCatching {
+                WorkManager.getInstance(context).cancelUniqueWork(WORK_NAME)
+            }
         }
     }
 }

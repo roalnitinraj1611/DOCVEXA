@@ -43,14 +43,24 @@ fun ToolsScreen(viewModel: DocvexaViewModel) {
     val sigStrokes = remember { mutableStateListOf<List<Pair<Float, Float>>>() }
     var activeSig by remember { mutableStateOf<List<Pair<Float, Float>>>(emptyList()) }
 
-    fun shareExport(file: File, mimeType: String = "application/pdf") {
-        val uri: Uri = FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", file)
-        val intent = Intent(Intent.ACTION_SEND).apply {
-            type = mimeType
-            putExtra(Intent.EXTRA_STREAM, uri)
-            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+    fun launchSafe(action: () -> Unit) {
+        runCatching(action).onFailure { err ->
+            viewModel.reportToolStatus("Picker unavailable: ${err.localizedMessage ?: "No file manager found"}")
         }
-        context.startActivity(Intent.createChooser(intent, if (mimeType == "text/plain") "Share Extracted Text" else "Share PDF"))
+    }
+
+    fun shareExport(file: File, mimeType: String = "application/pdf") {
+        runCatching {
+            val uri: Uri = FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", file)
+            val intent = Intent(Intent.ACTION_SEND).apply {
+                type = mimeType
+                putExtra(Intent.EXTRA_STREAM, uri)
+                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            }
+            context.startActivity(Intent.createChooser(intent, if (mimeType == "text/plain") "Share Extracted Text" else "Share PDF"))
+        }.onFailure { err ->
+            viewModel.reportToolStatus("Saved locally (${file.name}), share failed: ${err.localizedMessage ?: "No app found"}")
+        }
     }
 
     fun sharePdf(file: File) = shareExport(file, "application/pdf")
@@ -60,15 +70,19 @@ fun ToolsScreen(viewModel: DocvexaViewModel) {
             sharePdf(files.first())
             return
         }
-        val uris = ArrayList(files.map {
-            FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", it)
-        })
-        val intent = Intent(Intent.ACTION_SEND_MULTIPLE).apply {
-            type = "application/pdf"
-            putParcelableArrayListExtra(Intent.EXTRA_STREAM, uris)
-            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        runCatching {
+            val uris = ArrayList(files.map {
+                FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", it)
+            })
+            val intent = Intent(Intent.ACTION_SEND_MULTIPLE).apply {
+                type = "application/pdf"
+                putParcelableArrayListExtra(Intent.EXTRA_STREAM, uris)
+                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            }
+            context.startActivity(Intent.createChooser(intent, "Share ${files.size} Split PDFs"))
+        }.onFailure { err ->
+            viewModel.reportToolStatus("Split complete (${files.size} files), share failed: ${err.localizedMessage ?: "No app found"}")
         }
-        context.startActivity(Intent.createChooser(intent, "Share ${files.size} Split PDFs"))
     }
 
     val mergePicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { uris ->
@@ -142,12 +156,12 @@ fun ToolsScreen(viewModel: DocvexaViewModel) {
             }
         }
 
-        item { ToolCard("01. Merge PDFs", "Combine 2 or more PDF files into one document.", "Select PDFs", !busy) { mergePicker.launch(arrayOf("application/pdf")) } }
-        item { ToolCard("02. Split PDF", "Break a PDF into individual single-page PDFs.", "Select PDF", !busy) { splitPicker.launch(arrayOf("application/pdf")) } }
-        item { ToolCard("03. Extract Page Range", "Pull custom pages (e.g. 1, 3-5) into a new PDF.", "Choose PDF", !busy) { extractPicker.launch(arrayOf("application/pdf")) } }
-        item { ToolCard("04. Compress PDF", "Re-render heavy pages at optimized scale.", "Optimize PDF", !busy) { compressPicker.launch(arrayOf("application/pdf")) } }
-        item { ToolCard("05. Rotate Pages (+90°)", "Fix orientation and export a fresh PDF copy.", "Rotate PDF", !busy) { rotatePicker.launch(arrayOf("application/pdf")) } }
-        item { ToolCard("06. Stamp Watermark", "Add custom translucent emerald diagonal text.", "Stamp PDF", !busy) { watermarkPicker.launch(arrayOf("application/pdf")) } }
+        item { ToolCard("01. Merge PDFs", "Combine 2 or more PDF files into one document.", "Select PDFs", !busy) { launchSafe { mergePicker.launch(arrayOf("application/pdf")) } } }
+        item { ToolCard("02. Split PDF", "Break a PDF into individual single-page PDFs.", "Select PDF", !busy) { launchSafe { splitPicker.launch(arrayOf("application/pdf")) } } }
+        item { ToolCard("03. Extract Page Range", "Pull custom pages (e.g. 1, 3-5) into a new PDF.", "Choose PDF", !busy) { launchSafe { extractPicker.launch(arrayOf("application/pdf")) } } }
+        item { ToolCard("04. Compress PDF", "Re-render heavy pages at optimized scale.", "Optimize PDF", !busy) { launchSafe { compressPicker.launch(arrayOf("application/pdf")) } } }
+        item { ToolCard("05. Rotate Pages (+90°)", "Fix orientation and export a fresh PDF copy.", "Rotate PDF", !busy) { launchSafe { rotatePicker.launch(arrayOf("application/pdf")) } } }
+        item { ToolCard("06. Stamp Watermark", "Add custom translucent emerald diagonal text.", "Stamp PDF", !busy) { launchSafe { watermarkPicker.launch(arrayOf("application/pdf")) } } }
         item {
             Surface(
                 shape = RoundedCornerShape(18.dp),
@@ -162,17 +176,17 @@ fun ToolsScreen(viewModel: DocvexaViewModel) {
                         FilterChip(selected = !scanMagicBw, onClick = { scanMagicBw = false }, label = { Text("Original") })
                         FilterChip(selected = scanMagicBw, onClick = { scanMagicBw = true }, label = { Text("Magic B&W") })
                     }
-                    Button(enabled = !busy, onClick = { imagePicker.launch(arrayOf("image/*")) }, shape = RoundedCornerShape(14.dp)) {
+                    Button(enabled = !busy, onClick = { launchSafe { imagePicker.launch(arrayOf("image/*")) } }, shape = RoundedCornerShape(14.dp)) {
                         Text("Pick Images")
                     }
                 }
             }
         }
-        item { ToolCard("08. Add Page Numbers", "Stamp clean 'Page 1 of N' footer numbers.", "Number PDF", !busy) { pageNumPicker.launch(arrayOf("application/pdf")) } }
-        item { ToolCard("09. Grayscale (Ink Saver)", "Convert color PDFs to crisp black & white.", "Convert PDF", !busy) { grayscalePicker.launch(arrayOf("application/pdf")) } }
-        item { ToolCard("10. 2-Up Handout Print", "Place 2 pages side-by-side on landscape A4.", "Build Handout", !busy) { twoUpPicker.launch(arrayOf("application/pdf")) } }
-        item { ToolCard("11. Sign PDF", "Draw your signature and stamp it onto the last page.", "Sign PDF", !busy) { signPicker.launch(arrayOf("application/pdf")) } }
-        item { ToolCard("12. PDF to Text (.txt)", "Extract selectable text offline via PdfBox-Android.", "Extract Text", !busy) { textExtractPicker.launch(arrayOf("application/pdf")) } }
+        item { ToolCard("08. Add Page Numbers", "Stamp clean 'Page 1 of N' footer numbers.", "Number PDF", !busy) { launchSafe { pageNumPicker.launch(arrayOf("application/pdf")) } } }
+        item { ToolCard("09. Grayscale (Ink Saver)", "Convert color PDFs to crisp black & white.", "Convert PDF", !busy) { launchSafe { grayscalePicker.launch(arrayOf("application/pdf")) } } }
+        item { ToolCard("10. 2-Up Handout Print", "Place 2 pages side-by-side on landscape A4.", "Build Handout", !busy) { launchSafe { twoUpPicker.launch(arrayOf("application/pdf")) } } }
+        item { ToolCard("11. Sign PDF", "Draw your signature and stamp it onto the last page.", "Sign PDF", !busy) { launchSafe { signPicker.launch(arrayOf("application/pdf")) } } }
+        item { ToolCard("12. PDF to Text (.txt)", "Extract selectable text offline via PdfBox-Android.", "Extract Text", !busy) { launchSafe { textExtractPicker.launch(arrayOf("application/pdf")) } } }
     }
 
     pendingExtractUri?.let { uri ->
@@ -241,12 +255,16 @@ fun ToolsScreen(viewModel: DocvexaViewModel) {
                                 .pointerInput(Unit) {
                                     detectDragGestures(
                                         onDragStart = { start ->
-                                            activeSig = listOf((start.x / size.width).coerceIn(0f, 1f) to (start.y / size.height).coerceIn(0f, 1f))
+                                            val w = size.width.toFloat().coerceAtLeast(1f)
+                                            val h = size.height.toFloat().coerceAtLeast(1f)
+                                            activeSig = listOf((start.x / w).coerceIn(0f, 1f) to (start.y / h).coerceIn(0f, 1f))
                                         },
                                         onDrag = { change, _ ->
                                             change.consume()
-                                            val nx = (change.position.x / size.width).coerceIn(0f, 1f)
-                                            val ny = (change.position.y / size.height).coerceIn(0f, 1f)
+                                            val w = size.width.toFloat().coerceAtLeast(1f)
+                                            val h = size.height.toFloat().coerceAtLeast(1f)
+                                            val nx = (change.position.x / w).coerceIn(0f, 1f)
+                                            val ny = (change.position.y / h).coerceIn(0f, 1f)
                                             activeSig = activeSig + (nx to ny)
                                         },
                                         onDragEnd = {

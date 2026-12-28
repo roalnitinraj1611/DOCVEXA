@@ -129,6 +129,14 @@ class DocvexaViewModel(
         }
     }
 
+    fun reportScanMessage(message: String) {
+        _scanState.value = ScanBannerState(isScanning = false, message = message)
+    }
+
+    fun reportToolStatus(message: String) {
+        _toolStatus.value = message
+    }
+
     fun rescanAll() {
         if (_scanState.value.isScanning) return
         viewModelScope.launch {
@@ -154,35 +162,35 @@ class DocvexaViewModel(
     }
 
     fun renameDocument(doc: DocumentEntity, newTitle: String) = viewModelScope.launch {
-        if (newTitle.isNotBlank()) repository.renameDocument(doc, newTitle)
+        if (newTitle.isNotBlank()) runCatching { repository.renameDocument(doc, newTitle) }
     }
-    fun toggleFavorite(doc: DocumentEntity) = viewModelScope.launch { repository.toggleFavorite(doc) }
-    fun markOpened(docId: Long) = viewModelScope.launch { repository.markOpened(docId) }
+    fun toggleFavorite(doc: DocumentEntity) = viewModelScope.launch { runCatching { repository.toggleFavorite(doc) } }
+    fun markOpened(docId: Long) = viewModelScope.launch { runCatching { repository.markOpened(docId) } }
     fun saveProgress(docId: Long, page: Int, total: Int) = viewModelScope.launch {
-        repository.saveProgress(docId, page, total)
+        runCatching { repository.saveProgress(docId, page, total) }
     }
     fun addBookmark(docId: Long, page: Int, label: String, note: String? = null) = viewModelScope.launch {
-        repository.addBookmark(docId, page, label, note)
+        runCatching { repository.addBookmark(docId, page, label, note) }
     }
-    fun deleteBookmark(bm: BookmarkEntity) = viewModelScope.launch { repository.deleteBookmark(bm) }
-    fun saveAnnotation(entity: AnnotationEntity) = viewModelScope.launch { repository.saveAnnotation(entity) }
-    fun deleteAnnotation(entity: AnnotationEntity) = viewModelScope.launch { repository.deleteAnnotation(entity) }
-    fun deleteDocument(doc: DocumentEntity) = viewModelScope.launch { repository.deleteDocument(doc) }
-    fun deleteFolder(folder: FolderEntity) = viewModelScope.launch { repository.deleteFolder(folder) }
-    fun recordSession(session: ReadingSessionEntity) = viewModelScope.launch { repository.recordSession(session) }
-    fun clearHistory() = viewModelScope.launch { repository.clearHistory() }
+    fun deleteBookmark(bm: BookmarkEntity) = viewModelScope.launch { runCatching { repository.deleteBookmark(bm) } }
+    fun saveAnnotation(entity: AnnotationEntity) = viewModelScope.launch { runCatching { repository.saveAnnotation(entity) } }
+    fun deleteAnnotation(entity: AnnotationEntity) = viewModelScope.launch { runCatching { repository.deleteAnnotation(entity) } }
+    fun deleteDocument(doc: DocumentEntity) = viewModelScope.launch { runCatching { repository.deleteDocument(doc) } }
+    fun deleteFolder(folder: FolderEntity) = viewModelScope.launch { runCatching { repository.deleteFolder(folder) } }
+    fun recordSession(session: ReadingSessionEntity) = viewModelScope.launch { runCatching { repository.recordSession(session) } }
+    fun clearHistory() = viewModelScope.launch { runCatching { repository.clearHistory() } }
     fun addCollection(name: String) = viewModelScope.launch {
-        if (name.isNotBlank()) repository.addCollection(name.trim(), "#10B981")
+        if (name.isNotBlank()) runCatching { repository.addCollection(name.trim(), "#10B981") }
     }
 
-    fun setDarkTheme(dark: Boolean) = viewModelScope.launch { settingsStore.setDarkTheme(dark) }
-    fun setReaderPaper(mode: String) = viewModelScope.launch { settingsStore.setReaderPaper(mode) }
-    fun setDefaultSort(sort: String) = viewModelScope.launch { settingsStore.setDefaultSort(sort) }
-    fun setDailyGoal(minutes: Int) = viewModelScope.launch { settingsStore.setDailyGoal(minutes) }
-    fun completeOnboarding() = viewModelScope.launch { settingsStore.completeOnboarding() }
-    fun setAppLockEnabled(enabled: Boolean) = viewModelScope.launch { settingsStore.setAppLockEnabled(enabled) }
-    fun setAutoRescanEnabled(enabled: Boolean) = viewModelScope.launch { settingsStore.setAutoRescanEnabled(enabled) }
-    fun setGridView(grid: Boolean) = viewModelScope.launch { settingsStore.setLibraryGridView(grid) }
+    fun setDarkTheme(dark: Boolean) = viewModelScope.launch { runCatching { settingsStore.setDarkTheme(dark) } }
+    fun setReaderPaper(mode: String) = viewModelScope.launch { runCatching { settingsStore.setReaderPaper(mode) } }
+    fun setDefaultSort(sort: String) = viewModelScope.launch { runCatching { settingsStore.setDefaultSort(sort) } }
+    fun setDailyGoal(minutes: Int) = viewModelScope.launch { runCatching { settingsStore.setDailyGoal(minutes) } }
+    fun completeOnboarding() = viewModelScope.launch { runCatching { settingsStore.completeOnboarding() } }
+    fun setAppLockEnabled(enabled: Boolean) = viewModelScope.launch { runCatching { settingsStore.setAppLockEnabled(enabled) } }
+    fun setAutoRescanEnabled(enabled: Boolean) = viewModelScope.launch { runCatching { settingsStore.setAutoRescanEnabled(enabled) } }
+    fun setGridView(grid: Boolean) = viewModelScope.launch { runCatching { settingsStore.setLibraryGridView(grid) } }
 
     fun mergePdfs(uris: List<Uri>, onDone: (File) -> Unit) = runPdfJob("Merging ${uris.size} PDFs…") {
         require(uris.size >= 2) { "Select at least 2 PDFs to merge." }

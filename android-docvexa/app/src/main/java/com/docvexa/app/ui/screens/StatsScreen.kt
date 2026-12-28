@@ -41,7 +41,7 @@ fun StatsScreen(viewModel: DocvexaViewModel) {
             cal.set(Calendar.MINUTE, 0)
             cal.set(Calendar.SECOND, 0)
             cal.set(Calendar.MILLISECOND, 0)
-            val diffDays = ((todayStartMs - cal.timeInMillis) / dayMs).toInt()
+            val diffDays = ((todayStartMs - cal.timeInMillis + 43_200_000L) / dayMs).toInt()
             if (diffDays in 0..6) {
                 bins[6 - diffDays] += (s.durationSec / 60L).toInt()
             }
