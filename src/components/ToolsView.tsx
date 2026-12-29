@@ -488,7 +488,7 @@ export function ToolsView({
 
       <div className="grid grid-cols-1 gap-6 lg:grid-cols-12">
         {/* Tool Picker */}
-        <nav className="grid grid-cols-2 gap-2 sm:grid-cols-3 lg:col-span-4 lg:flex lg:flex-col">
+        <nav className="grid grid-cols-2 gap-1.5 sm:grid-cols-3 sm:gap-2 lg:col-span-4 lg:flex lg:flex-col">
           {TOOL_LIST.map(({ id, label, desc, icon: Icon }) => {
             const active = activeTool === id;
             return (
@@ -496,7 +496,7 @@ export function ToolsView({
                 key={id}
                 type="button"
                 onClick={() => onSelectTool(id)}
-                className={`flex items-start gap-3 rounded-xl border p-3.5 text-left transition-colors ${
+                className={`flex min-w-0 items-start gap-2 rounded-xl border p-2.5 text-left transition-colors sm:gap-3 sm:p-3.5 ${
                   active
                     ? 'border-[var(--dv-accent)] bg-[var(--dv-accent-soft)]'
                     : 'border-[var(--dv-border)] bg-[var(--dv-surface)] hover:border-[var(--dv-border-strong)]'
@@ -508,7 +508,7 @@ export function ToolsView({
                   }`}
                 />
                 <div className="min-w-0">
-                  <p className="truncate text-sm font-semibold text-[var(--dv-text)]">{label}</p>
+                  <p className="truncate text-xs font-semibold text-[var(--dv-text)] sm:text-sm">{label}</p>
                   <p className="hidden text-xs text-[var(--dv-text-muted)] sm:block">{desc}</p>
                 </div>
               </button>
@@ -517,7 +517,7 @@ export function ToolsView({
         </nav>
 
         {/* Active Tool Panel */}
-        <section className="rounded-2xl border border-[var(--dv-border)] bg-[var(--dv-surface)] p-6 lg:col-span-8">
+        <section className="min-w-0 rounded-2xl border border-[var(--dv-border)] bg-[var(--dv-surface)] p-4 sm:p-6 lg:col-span-8">
           <div className="mb-6 flex flex-wrap items-start justify-between gap-3 border-b border-[var(--dv-border)] pb-4">
             <div>
               <h2 className="font-display text-2xl font-semibold text-[var(--dv-text)]">

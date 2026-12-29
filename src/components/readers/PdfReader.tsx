@@ -17,6 +17,7 @@ import {
   MessageSquare,
   Minimize2,
   Minus,
+  MoreVertical,
   MousePointer2,
   Pen,
   Plus,
@@ -82,6 +83,7 @@ interface PdfPageCanvasProps {
   onCreateAnnotation: (ann: AnnotationRecord) => void;
   onDeleteAnnotation: (id: string) => void;
   docId: string;
+  lazy?: boolean;
   registerRef?: (pageNumber: number, el: HTMLDivElement | null) => void;
 }
 
@@ -100,11 +102,14 @@ function PdfPageCanvas({
   onCreateAnnotation,
   onDeleteAnnotation,
   docId,
+  lazy = false,
   registerRef,
 }: PdfPageCanvasProps) {
+  const wrapperRef = useRef<HTMLDivElement | null>(null);
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const svgRef = useRef<SVGSVGElement>(null);
-  const [size, setSize] = useState({ width: 595, height: 842 });
+  const [size, setSize] = useState({ width: Math.round(595 * zoom * 1.5), height: Math.round(842 * zoom * 1.5) });
+  const [shouldRender, setShouldRender] = useState(!lazy || pageNumber <= 2);
   const [draftPoints, setDraftPoints] = useState<NormalizedPoint[] | null>(null);
   const [draftRect, setDraftRect] = useState<{ x: number; y: number; w: number; h: number } | null>(null);
   const [dragOrigin, setDragOrigin] = useState<NormalizedPoint | null>(null);
@@ -113,6 +118,30 @@ function PdfPageCanvas({
   const [openNoteId, setOpenNoteId] = useState<string | null>(null);
 
   useEffect(() => {
+    if (!lazy) {
+      setShouldRender(true);
+      return;
+    }
+    const node = wrapperRef.current;
+    if (!node || typeof IntersectionObserver === 'undefined') {
+      setShouldRender(true);
+      return;
+    }
+    const io = new IntersectionObserver(
+      (entries) => {
+        const isNear = entries.some((entry) => entry.isIntersecting);
+        if (isNear) {
+          setShouldRender(true);
+        }
+      },
+      { rootMargin: '900px 0px' }
+    );
+    io.observe(node);
+    return () => io.disconnect();
+  }, [lazy]);
+
+  useEffect(() => {
+    if (!shouldRender) return;
     let cancelled = false;
     let renderTask: { cancel: () => void; promise: Promise<void> } | null = null;
 
@@ -120,20 +149,23 @@ function PdfPageCanvas({
       try {
         const page = await pdf.getPage(pageNumber);
         if (cancelled) return;
-        const vp = page.getViewport({ scale: zoom * 1.2 });
-        const dpr = Math.min(window.devicePixelRatio || 1, 2);
+        const vp = page.getViewport({ scale: zoom * 1.5 });
+        const rawDpr = Math.min(window.devicePixelRatio || 1, 2.5);
+        const maxSide = Math.max(vp.width, vp.height, 1);
+        const dpr = Math.min(rawDpr, 4096 / maxSide);
+        const safeDpr = Math.max(1, dpr);
         const canvas = canvasRef.current;
         if (!canvas) return;
         const ctx = canvas.getContext('2d');
         if (!ctx) return;
 
-        canvas.width = Math.floor(vp.width * dpr);
-        canvas.height = Math.floor(vp.height * dpr);
+        canvas.width = Math.max(1, Math.floor(vp.width * safeDpr));
+        canvas.height = Math.max(1, Math.floor(vp.height * safeDpr));
         canvas.style.width = `${vp.width}px`;
         canvas.style.height = `${vp.height}px`;
         setSize({ width: vp.width, height: vp.height });
 
-        ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+        ctx.setTransform(safeDpr, 0, 0, safeDpr, 0, 0);
         ctx.fillStyle = '#FFFFFF';
         ctx.fillRect(0, 0, vp.width, vp.height);
 
@@ -152,13 +184,17 @@ function PdfPageCanvas({
         // noop
       }
     };
-  }, [pdf, pageNumber, zoom]);
+  }, [pdf, pageNumber, zoom, shouldRender]);
 
   const toNorm = (e: React.PointerEvent): NormalizedPoint => {
-    const rect = svgRef.current!.getBoundingClientRect();
+    const svg = svgRef.current;
+    if (!svg) return { x: 0, y: 0 };
+    const rect = svg.getBoundingClientRect();
+    const w = rect.width || 1;
+    const h = rect.height || 1;
     return {
-      x: Math.max(0, Math.min(1, (e.clientX - rect.left) / rect.width)),
-      y: Math.max(0, Math.min(1, (e.clientY - rect.top) / rect.height)),
+      x: Math.max(0, Math.min(1, (e.clientX - rect.left) / w)),
+      y: Math.max(0, Math.min(1, (e.clientY - rect.top) / h)),
     };
   };
 
@@ -248,21 +284,30 @@ function PdfPageCanvas({
 
   const pageAnns = annotations.filter((a) => a.page === pageNumber);
 
+  const isZoomed = zoom > 1.01;
   return (
     <div
-      ref={(el) => registerRef?.(pageNumber, el)}
-      className={`relative mx-auto overflow-hidden rounded-none border-y shadow-md sm:rounded-lg sm:border sm:shadow-xl ${
+      ref={(el) => {
+        wrapperRef.current = el;
+        registerRef?.(pageNumber, el);
+      }}
+      className={`relative mx-auto shrink-0 overflow-hidden rounded-none border-y shadow-md sm:rounded-lg sm:border sm:shadow-xl ${
         theme === 'dark'
           ? 'border-white/10 bg-[#121614]'
           : theme === 'sepia'
             ? 'border-black/15 bg-[#F4ECD8]'
             : 'border-black/10 bg-white sm:border-black/15'
       }`}
-      style={{ width: size.width, maxWidth: '100%' }}
+      style={{
+        width: size.width,
+        maxWidth: isZoomed ? 'none' : '100%',
+        minHeight: shouldRender ? undefined : Math.min(size.height, 920),
+        aspectRatio: shouldRender ? undefined : `${size.width} / ${size.height}`,
+      }}
     >
       <canvas
         ref={canvasRef}
-        className="block max-w-full"
+        className={isZoomed ? 'block' : 'block max-w-full'}
         style={{ filter: filterStyle, height: 'auto' }}
       />
 
@@ -569,6 +614,7 @@ export function PdfReader({
   const [chromeVisible, setChromeVisible] = useState(true);
   const [speaking, setSpeaking] = useState(false);
   const [flipDir, setFlipDir] = useState<'next' | 'prev' | null>(null);
+  const [showMoreMenu, setShowMoreMenu] = useState(false);
   const wakeLock = useWakeLock();
 
   const rootRef = useRef<HTMLDivElement>(null);
@@ -608,17 +654,23 @@ export function PdfReader({
         try {
           const rawOutline = await instance.getOutline();
           if (rawOutline && rawOutline.length) {
-            const parsed: OutlineItem[] = [];
-            for (const item of rawOutline.slice(0, 40)) {
-              let pageNumber = 1;
-              if (typeof item.dest === 'string') {
-                const dest = await instance.getDestination(item.dest);
-                if (dest?.[0]) pageNumber = (await instance.getPageIndex(dest[0])) + 1;
-              } else if (Array.isArray(item.dest) && item.dest[0]) {
-                pageNumber = (await instance.getPageIndex(item.dest[0])) + 1;
-              }
-              parsed.push({ title: item.title, pageNumber });
-            }
+            const pdfInstance = instance;
+            const parsed = await Promise.all(
+              rawOutline.slice(0, 40).map(async (item): Promise<OutlineItem> => {
+                let pageNumber = 1;
+                try {
+                  if (typeof item.dest === 'string') {
+                    const dest = await pdfInstance.getDestination(item.dest);
+                    if (dest?.[0]) pageNumber = (await pdfInstance.getPageIndex(dest[0])) + 1;
+                  } else if (Array.isArray(item.dest) && item.dest[0]) {
+                    pageNumber = (await pdfInstance.getPageIndex(item.dest[0])) + 1;
+                  }
+                } catch {
+                  pageNumber = 1;
+                }
+                return { title: item.title, pageNumber };
+              })
+            );
             if (active) setOutline(parsed);
           }
         } catch {
@@ -827,8 +879,9 @@ export function PdfReader({
   const canvasBg =
     theme === 'dark' ? 'bg-[#0B0E0D]' : theme === 'sepia' ? 'bg-[#EFE6D2]' : 'bg-[#E9E8E3]';
 
+  const isZoomed = zoom > 1.05;
   return (
-    <div ref={rootRef} className={`relative flex h-screen flex-col ${canvasBg}`}>
+    <div ref={rootRef} className={`relative flex h-[100dvh] flex-col ${canvasBg}`}>
       {/* Top Reader Toolbar */}
       {chromeVisible && (
         <header className="z-20 flex shrink-0 items-center justify-between gap-2 border-b border-[var(--dv-border)] bg-[var(--dv-surface)] px-2.5 py-1.5 sm:px-4 sm:py-2">
@@ -931,7 +984,7 @@ export function PdfReader({
           </div>
 
           {/* Right utility controls */}
-          <div className="flex shrink-0 items-center gap-1 sm:gap-1.5">
+          <div className="relative flex shrink-0 items-center gap-1 sm:gap-1.5">
             <button
               type="button"
               onClick={() => setShowAnnotate((v) => !v)}
@@ -953,6 +1006,111 @@ export function PdfReader({
             >
               <Search className="h-4 w-4" />
             </button>
+
+            {/* Mobile overflow menu so header title never overlaps icons */}
+            <div className="relative sm:hidden">
+              <button
+                type="button"
+                onClick={() => setShowMoreMenu((v) => !v)}
+                className="flex h-8 w-8 items-center justify-center rounded-lg border border-[var(--dv-border)] text-[var(--dv-text)]"
+                aria-label="More reading tools"
+              >
+                <MoreVertical className="h-4 w-4" />
+              </button>
+              {showMoreMenu && (
+                <>
+                  <div
+                    className="fixed inset-0 z-30"
+                    onClick={() => setShowMoreMenu(false)}
+                  />
+                  <div className="absolute right-0 top-10 z-40 w-48 rounded-xl border border-[var(--dv-border-strong)] bg-[var(--dv-surface)] p-1.5 shadow-2xl">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setShowMoreMenu(false);
+                        if (isBookmarked) {
+                          const match = bookmarks.find((b) => b.page === currentPage);
+                          if (match) onDeleteBookmark(match.id);
+                        } else {
+                          onAddBookmark({
+                            id: makeId('bm'),
+                            documentId: doc.id,
+                            label: `Page ${currentPage}`,
+                            page: currentPage,
+                            createdAt: Date.now(),
+                          });
+                        }
+                      }}
+                      className="flex w-full items-center gap-2.5 rounded-lg px-2.5 py-2 text-left text-xs text-[var(--dv-text)] hover:bg-[var(--dv-surface-alt)]"
+                    >
+                      {isBookmarked ? (
+                        <Bookmark className="h-4 w-4 fill-[var(--dv-gold)] text-[var(--dv-gold)]" />
+                      ) : (
+                        <BookmarkPlus className="h-4 w-4" />
+                      )}
+                      <span>{isBookmarked ? 'Remove Bookmark' : 'Add Bookmark'}</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setShowMoreMenu(false);
+                        setTheme((t) => (t === 'dark' ? 'sepia' : t === 'sepia' ? 'light' : 'dark'));
+                      }}
+                      className="flex w-full items-center gap-2.5 rounded-lg px-2.5 py-2 text-left text-xs capitalize text-[var(--dv-text)] hover:bg-[var(--dv-surface-alt)]"
+                    >
+                      <Sun className="h-4 w-4" />
+                      <span>Paper: {theme}</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setShowMoreMenu(false);
+                        setDrawerTab((t) => (t === 'thumbs' ? 'none' : 'thumbs'));
+                      }}
+                      className="flex w-full items-center gap-2.5 rounded-lg px-2.5 py-2 text-left text-xs text-[var(--dv-text)] hover:bg-[var(--dv-surface-alt)]"
+                    >
+                      <Columns2 className="h-4 w-4" />
+                      <span>Pages & Contents</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setShowMoreMenu(false);
+                        void handleToggleTts();
+                      }}
+                      className="flex w-full items-center gap-2.5 rounded-lg px-2.5 py-2 text-left text-xs text-[var(--dv-text)] hover:bg-[var(--dv-surface-alt)]"
+                    >
+                      {speaking ? <VolumeX className="h-4 w-4 text-[var(--dv-accent)]" /> : <Volume2 className="h-4 w-4" />}
+                      <span>{speaking ? 'Stop Read Aloud' : 'Read Page Aloud'}</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setShowMoreMenu(false);
+                        void handleToggleWakeLock();
+                      }}
+                      className="flex w-full items-center gap-2.5 rounded-lg px-2.5 py-2 text-left text-xs text-[var(--dv-text)] hover:bg-[var(--dv-surface-alt)]"
+                    >
+                      <Lightbulb className={`h-4 w-4 ${wakeLock.active ? 'text-[var(--dv-gold)]' : ''}`} />
+                      <span>{wakeLock.active ? 'Screen Awake: ON' : 'Keep Screen On'}</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setShowMoreMenu(false);
+                        setChromeVisible(false);
+                      }}
+                      className="flex w-full items-center gap-2.5 rounded-lg px-2.5 py-2 text-left text-xs text-[var(--dv-text)] hover:bg-[var(--dv-surface-alt)]"
+                    >
+                      <Eye className="h-4 w-4" />
+                      <span>Clean Reading Mode</span>
+                    </button>
+                  </div>
+                </>
+              )}
+            </div>
+
+            {/* Desktop / Tablet inline controls */}
             <button
               type="button"
               onClick={() => {
@@ -969,7 +1127,7 @@ export function PdfReader({
                   });
                 }
               }}
-              className="flex h-8 w-8 items-center justify-center rounded-lg border border-[var(--dv-border)] text-[var(--dv-text)] sm:h-9 sm:w-9"
+              className="hidden h-9 w-9 items-center justify-center rounded-lg border border-[var(--dv-border)] text-[var(--dv-text)] sm:flex"
               aria-label="Toggle bookmark"
             >
               {isBookmarked ? (
@@ -996,7 +1154,7 @@ export function PdfReader({
             <button
               type="button"
               onClick={handleToggleTts}
-              className={`flex h-8 w-8 items-center justify-center rounded-lg border sm:h-9 sm:w-9 ${
+              className={`hidden h-9 w-9 items-center justify-center rounded-lg border sm:flex ${
                 speaking
                   ? 'border-[var(--dv-accent)] bg-[var(--dv-accent-soft)] text-[var(--dv-accent)]'
                   : 'border-[var(--dv-border)] text-[var(--dv-text)]'
@@ -1009,7 +1167,7 @@ export function PdfReader({
             <button
               type="button"
               onClick={handleToggleWakeLock}
-              className={`flex h-8 w-8 items-center justify-center rounded-lg border sm:h-9 sm:w-9 ${
+              className={`hidden h-9 w-9 items-center justify-center rounded-lg border sm:flex ${
                 wakeLock.active
                   ? 'border-[var(--dv-gold)] bg-[var(--dv-gold)]/15 text-[var(--dv-gold)]'
                   : 'border-[var(--dv-border)] text-[var(--dv-text)]'
@@ -1018,15 +1176,6 @@ export function PdfReader({
               title={wakeLock.active ? 'Screen Awake: ON' : 'Keep Screen On'}
             >
               <Lightbulb className="h-4 w-4" />
-            </button>
-            <button
-              type="button"
-              onClick={() => setChromeVisible(false)}
-              className="flex h-8 w-8 items-center justify-center rounded-lg border border-[var(--dv-border)] text-[var(--dv-text)] sm:hidden"
-              aria-label="Hide bars for clean reading"
-              title="Clean reading mode"
-            >
-              <Eye className="h-4 w-4" />
             </button>
             <button
               type="button"
@@ -1311,10 +1460,18 @@ export function PdfReader({
           </aside>
         )}
 
-        {/* Viewport (tap page to toggle chrome; swipe left/right to turn pages) */}
+        {/* Subtle book spine edge inside reader viewport only (never overlaps header/bottom bar) */}
+        {mode === 'single' && !isZoomed && pdf && !error && (
+          <div
+            aria-hidden="true"
+            className="dv-book-spine-shadow pointer-events-none absolute inset-y-0 left-0 z-10 w-7"
+          />
+        )}
+
+        {/* Viewport (tap page to toggle chrome; swipe left/right to turn pages when at 1x zoom) */}
         <main
           className={`min-h-0 flex-1 overflow-auto p-1 sm:p-8 ${
-            mode !== 'vertical' && activeTool === 'select' && zoom <= 1.15 ? 'touch-pan-y select-none' : ''
+            mode !== 'vertical' && activeTool === 'select' && !isZoomed ? 'touch-pan-y select-none' : ''
           }`}
           onClick={() => {
             if (swipedRef.current) {
@@ -1327,13 +1484,13 @@ export function PdfReader({
           }}
           onTouchStart={(e) => {
             swipedRef.current = false;
-            if (activeTool !== 'select' || zoom > 1.15 || e.touches.length !== 1) return;
+            if (activeTool !== 'select' || isZoomed || e.touches.length !== 1) return;
             touchStartRef.current = { x: e.touches[0].clientX, y: e.touches[0].clientY };
           }}
           onTouchEnd={(e) => {
             const start = touchStartRef.current;
             touchStartRef.current = null;
-            if (!start || activeTool !== 'select' || zoom > 1.15) return;
+            if (!start || activeTool !== 'select' || isZoomed) return;
             const end = e.changedTouches[0];
             if (!end) return;
             const dx = end.clientX - start.x;
@@ -1350,14 +1507,14 @@ export function PdfReader({
           onPointerDown={(e) => {
             if (e.pointerType !== 'mouse' || e.button !== 0) return;
             swipedRef.current = false;
-            if (mode === 'vertical' || activeTool !== 'select' || zoom > 1.15) return;
+            if (mode === 'vertical' || activeTool !== 'select' || isZoomed) return;
             touchStartRef.current = { x: e.clientX, y: e.clientY };
           }}
           onPointerUp={(e) => {
             if (e.pointerType !== 'mouse') return;
             const start = touchStartRef.current;
             touchStartRef.current = null;
-            if (!start || mode === 'vertical' || activeTool !== 'select' || zoom > 1.15) return;
+            if (!start || mode === 'vertical' || activeTool !== 'select' || isZoomed) return;
             const dx = e.clientX - start.x;
             const dy = e.clientY - start.y;
             if (Math.abs(dx) > 55 && Math.abs(dx) > Math.abs(dy) * 1.25) {
@@ -1387,25 +1544,22 @@ export function PdfReader({
               <p className="text-sm text-[var(--dv-text-muted)]">Loading document pages…</p>
             </div>
           ) : (
-            <div className={mode !== 'vertical' ? 'dv-book-stage relative w-full' : ''}>
-              {mode === 'single' && (
-                <div
-                  aria-hidden="true"
-                  className="dv-book-spine-shadow pointer-events-none fixed inset-y-0 left-0 z-10 w-7"
-                />
-              )}
+            <div className={`${mode !== 'vertical' && !isZoomed ? 'dv-book-stage' : ''} relative ${isZoomed ? 'w-max min-w-full' : 'w-full'}`}>
               <div
                 key={mode === 'vertical' ? 'vertical-scroll' : `${mode}-${currentPage}`}
+                data-zoomed={isZoomed ? 'true' : undefined}
                 className={
                   mode === 'dual'
-                    ? `dv-dual-spread mx-auto flex flex-col items-center justify-center gap-2.5 sm:gap-6 lg:flex-row lg:items-start lg:gap-0 ${
-                        flipDir === 'next' ? 'dv-page-flip-next' : flipDir === 'prev' ? 'dv-page-flip-prev' : ''
+                    ? `dv-dual-spread mx-auto flex flex-col items-center justify-center gap-3 sm:gap-6 lg:flex-row lg:items-start ${
+                        isZoomed ? 'lg:gap-4' : 'lg:gap-0'
+                      } ${
+                        !isZoomed && flipDir === 'next' ? 'dv-page-flip-next' : !isZoomed && flipDir === 'prev' ? 'dv-page-flip-prev' : ''
                       }`
                     : mode === 'single'
-                      ? `mx-auto flex flex-col items-center gap-2.5 sm:gap-6 ${
-                          flipDir === 'next' ? 'dv-page-flip-next' : flipDir === 'prev' ? 'dv-page-flip-prev' : ''
+                      ? `mx-auto flex flex-col items-center gap-3 sm:gap-6 ${
+                          !isZoomed && flipDir === 'next' ? 'dv-page-flip-next' : !isZoomed && flipDir === 'prev' ? 'dv-page-flip-prev' : ''
                         }`
-                      : 'mx-auto flex flex-col items-center gap-2.5 sm:gap-6'
+                      : 'mx-auto flex flex-col items-center gap-3 sm:gap-6'
                 }
               >
                 {pagesToDisplay.map((pNum) => (
@@ -1421,6 +1575,7 @@ export function PdfReader({
                     color={color}
                     strokeWidth={strokeWidth}
                     docId={doc.id}
+                    lazy={mode === 'vertical'}
                     onCreateAnnotation={onSaveAnnotation}
                     onDeleteAnnotation={onDeleteAnnotation}
                     registerRef={(n, el) => {
@@ -1434,15 +1589,15 @@ export function PdfReader({
         </main>
       </div>
 
-      {/* Compact single-row bottom dock on mobile */}
+      {/* Compact single-row bottom dock on mobile (fits cleanly down to 320px) */}
       {chromeVisible && (
-        <div className="z-20 flex shrink-0 items-center justify-between gap-1.5 border-t border-[var(--dv-border)] bg-[var(--dv-surface)] px-2.5 py-1.5 sm:hidden">
-          <div className="flex items-center gap-1">
+        <div className="z-20 flex shrink-0 items-center justify-between gap-1 border-t border-[var(--dv-border)] bg-[var(--dv-surface)] px-2 py-1.5 sm:hidden">
+          <div className="flex min-w-0 items-center gap-1">
             <button
               type="button"
               onClick={() => jumpToPage(currentPage - 1)}
               disabled={currentPage <= 1}
-              className="flex h-8 w-8 items-center justify-center rounded-lg border border-[var(--dv-border)] text-[var(--dv-text)] disabled:opacity-35"
+              className="flex h-8 w-7 shrink-0 items-center justify-center rounded-lg border border-[var(--dv-border)] text-[var(--dv-text)] disabled:opacity-35"
               aria-label="Previous page"
             >
               <ChevronLeft className="h-4 w-4" />
@@ -1454,25 +1609,25 @@ export function PdfReader({
               value={currentPage}
               onChange={(e) => jumpToPage(Number(e.target.value) || 1)}
               aria-label="Page number"
-              className="h-8 w-11 rounded-lg border border-[var(--dv-border)] bg-[var(--dv-surface-alt)] text-center font-mono-num text-xs text-[var(--dv-text)]"
+              className="h-8 w-10 rounded-lg border border-[var(--dv-border)] bg-[var(--dv-surface-alt)] text-center font-mono-num text-[11px] text-[var(--dv-text)]"
             />
-            <span className="font-mono-num text-[11px] text-[var(--dv-text-muted)]">/{numPages}</span>
+            <span className="font-mono-num text-[10px] text-[var(--dv-text-muted)]">/{numPages}</span>
             <button
               type="button"
               onClick={() => jumpToPage(currentPage + 1)}
               disabled={currentPage >= numPages}
-              className="flex h-8 w-8 items-center justify-center rounded-lg border border-[var(--dv-border)] text-[var(--dv-text)] disabled:opacity-35"
+              className="flex h-8 w-7 shrink-0 items-center justify-center rounded-lg border border-[var(--dv-border)] text-[var(--dv-text)] disabled:opacity-35"
               aria-label="Next page"
             >
               <ChevronRight className="h-4 w-4" />
             </button>
           </div>
 
-          <div className="flex items-center gap-1">
+          <div className="flex shrink-0 items-center gap-1">
             <button
               type="button"
               onClick={() => setMode((m) => (m === 'vertical' ? 'single' : 'vertical'))}
-              className={`flex h-8 items-center gap-1 rounded-lg border px-2 text-[11px] font-medium ${
+              className={`flex h-8 items-center gap-1 rounded-lg border px-1.5 text-[11px] font-medium ${
                 mode === 'single'
                   ? 'border-[var(--dv-accent)] bg-[var(--dv-accent-soft)] text-[var(--dv-accent)]'
                   : 'border-[var(--dv-border)] text-[var(--dv-text)]'
@@ -1486,7 +1641,7 @@ export function PdfReader({
             <button
               type="button"
               onClick={() => setZoom((z) => Math.max(0.5, Number((z - 0.15).toFixed(2))))}
-              className="flex h-8 w-8 items-center justify-center rounded-lg border border-[var(--dv-border)] text-[var(--dv-text)]"
+              className="flex h-8 w-7 items-center justify-center rounded-lg border border-[var(--dv-border)] text-[var(--dv-text)]"
               aria-label="Zoom out"
             >
               <Minus className="h-3.5 w-3.5" />
@@ -1494,25 +1649,17 @@ export function PdfReader({
             <button
               type="button"
               onClick={() => setZoom(1)}
-              className="h-8 rounded-lg border border-[var(--dv-border)] px-1.5 font-mono-num text-[11px] text-[var(--dv-text)]"
+              className="h-8 rounded-lg border border-[var(--dv-border)] px-1.5 font-mono-num text-[10px] text-[var(--dv-text)]"
             >
               {Math.round(zoom * 100)}%
             </button>
             <button
               type="button"
               onClick={() => setZoom((z) => Math.min(2.4, Number((z + 0.15).toFixed(2))))}
-              className="flex h-8 w-8 items-center justify-center rounded-lg border border-[var(--dv-border)] text-[var(--dv-text)]"
+              className="flex h-8 w-7 items-center justify-center rounded-lg border border-[var(--dv-border)] text-[var(--dv-text)]"
               aria-label="Zoom in"
             >
               <Plus className="h-3.5 w-3.5" />
-            </button>
-            <button
-              type="button"
-              onClick={() => setTheme((t) => (t === 'dark' ? 'sepia' : t === 'sepia' ? 'light' : 'dark'))}
-              className="flex h-8 w-8 items-center justify-center rounded-lg border border-[var(--dv-border)] text-[var(--dv-text)]"
-              aria-label="Switch paper tone"
-            >
-              <Sun className="h-3.5 w-3.5" />
             </button>
           </div>
         </div>
@@ -1523,7 +1670,7 @@ export function PdfReader({
         <button
           type="button"
           onClick={() => setChromeVisible(true)}
-          className="fixed bottom-3 right-3 z-30 rounded-lg bg-black/60 px-2.5 py-1 font-mono-num text-[11px] text-white/90 backdrop-blur-sm"
+          className="absolute bottom-3 right-3 z-30 rounded-lg bg-black/60 px-2.5 py-1 font-mono-num text-[11px] text-white/90 backdrop-blur-sm"
           aria-label="Show reading controls"
         >
           {currentPage} / {numPages}
@@ -1531,7 +1678,7 @@ export function PdfReader({
       )}
 
       {/* Razor-thin persistent reading progress bar */}
-      <div className="pointer-events-none fixed inset-x-0 bottom-0 z-40 h-[2px] bg-black/10 dark:bg-white/10">
+      <div className="pointer-events-none absolute inset-x-0 bottom-0 z-40 h-[2px] bg-black/10 dark:bg-white/10">
         <div
           className="h-full bg-[var(--dv-accent)] transition-all duration-200"
           style={{ width: `${Math.min(100, Math.round((currentPage / Math.max(1, numPages)) * 100))}%` }}

@@ -128,7 +128,7 @@
 }
 
 @media (min-width: 1024px) {
-  .dv-dual-spread::before {
+  .dv-dual-spread:not([data-zoomed="true"])::before {
     content: '';
     position: absolute;
     top: 0;

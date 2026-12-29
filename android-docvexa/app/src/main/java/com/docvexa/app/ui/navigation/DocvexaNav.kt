@@ -93,7 +93,7 @@ fun DocvexaNavHost(
         NavHost(
             navController = navController,
             startDestination = DocvexaRoute.Main.route,
-            modifier = Modifier.padding(padding)
+            modifier = if (showBottomBar) Modifier.padding(padding) else Modifier
         ) {
             composable(DocvexaRoute.Main.route) {
                 HorizontalPager(

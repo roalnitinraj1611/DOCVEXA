@@ -82,7 +82,7 @@ export function TextAndImageReader({
 
   return (
     <div
-      className="relative flex h-screen flex-col transition-colors"
+      className="relative flex h-[100dvh] flex-col transition-colors"
       style={{ backgroundColor: paperStyles.bg, color: paperStyles.fg }}
     >
       {chromeVisible && (
@@ -281,13 +281,22 @@ export function TextAndImageReader({
         }}
       >
         {isImage ? (
-          <div className="flex min-h-full items-center justify-center">
+          <div className="flex min-h-full w-full items-center justify-center">
             {imageUrl && (
               <img
                 src={imageUrl}
                 alt={doc.title}
-                className="max-h-full max-w-full rounded-lg shadow-2xl transition-transform duration-150"
-                style={{ transform: `scale(${zoom}) rotate(${rotation}deg)` }}
+                className={`m-auto rounded-lg shadow-2xl transition-all duration-150 ${
+                  zoom > 1.01 ? 'max-h-none max-w-none' : 'max-h-full max-w-full'
+                }`}
+                style={
+                  zoom > 1.01
+                    ? {
+                        width: `${Math.round(zoom * 100)}%`,
+                        transform: rotation ? `rotate(${rotation}deg)` : undefined,
+                      }
+                    : { transform: rotation ? `rotate(${rotation}deg)` : undefined }
+                }
               />
             )}
           </div>
@@ -305,7 +314,7 @@ export function TextAndImageReader({
         <button
           type="button"
           onClick={() => setChromeVisible(true)}
-          className="fixed bottom-3 right-3 z-30 rounded-lg bg-black/60 px-2.5 py-1 text-[11px] font-medium text-white/90 backdrop-blur-sm"
+          className="absolute bottom-3 right-3 z-30 rounded-lg bg-black/60 px-2.5 py-1 text-[11px] font-medium text-white/90 backdrop-blur-sm"
         >
           Controls
         </button>

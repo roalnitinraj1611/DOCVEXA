@@ -12,6 +12,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.docvexa.app.ui.viewmodel.DocvexaViewModel
 import java.util.Calendar
@@ -130,7 +131,12 @@ fun StatsScreen(viewModel: DocvexaViewModel) {
                 modifier = Modifier.fillMaxWidth()
             ) {
                 Row(Modifier.padding(14.dp).fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                    Text(s.documentTitle, modifier = Modifier.weight(1f), maxLines = 1)
+                    Text(
+                        s.documentTitle,
+                        modifier = Modifier.weight(1f).padding(end = 8.dp),
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
                     Text("${s.durationSec}s", color = MaterialTheme.colorScheme.primary)
                 }
             }

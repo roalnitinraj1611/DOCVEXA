@@ -61,8 +61,12 @@ export async function importFilesIntoLibrary(
   onProgress?: (p: ScanProgress) => void
 ): Promise<ScanResult> {
   const existingDocs = await db.listDocuments();
-  const existingFingerprints = new Set(
-    existingDocs.filter((d) => !d.deletedAt).map((d) => d.fingerprint)
+  const activeDocs = existingDocs.filter((d) => !d.deletedAt);
+  const existingFingerprints = new Set(activeDocs.map((d) => d.fingerprint));
+  const existingNameSizes = new Set(
+    activeDocs
+      .filter((d) => d.size > 0 && !d.fingerprint.includes('_copy_'))
+      .map((d) => `${d.fileName.trim().toLowerCase()}__${d.size}`)
   );
 
   const result: ScanResult = {
@@ -86,6 +90,12 @@ export async function importFilesIntoLibrary(
       mime.startsWith('text/');
     if (file.name.startsWith('.') || (!SUPPORTED_EXTENSIONS.has(rawExt) && !isMimeSupported)) {
       result.skippedUnsupported++;
+      continue;
+    }
+
+    const nameSizeKey = file.size > 0 ? `${file.name.trim().toLowerCase()}__${file.size}` : '';
+    if (nameSizeKey && existingNameSizes.has(nameSizeKey)) {
+      result.skippedDuplicates++;
       continue;
     }
 
@@ -148,6 +158,7 @@ export async function importFilesIntoLibrary(
 
       await db.saveDocument(record, data);
       existingFingerprints.add(fingerprint);
+      if (nameSizeKey) existingNameSizes.add(nameSizeKey);
       result.added++;
       result.addedDocs.push(record);
     } catch (err) {

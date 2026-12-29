@@ -46,10 +46,11 @@ fun LibraryScreen(
 
     var query by remember { mutableStateOf("") }
     var selectedCategory by remember { mutableStateOf("all") }
-    var sortBy by remember { mutableStateOf(settings.defaultSort) }
+    val sortBy = settings.defaultSort
     var infoDoc by remember { mutableStateOf<DocumentEntity?>(null) }
     var renameDoc by remember { mutableStateOf<DocumentEntity?>(null) }
     var renameDraft by remember { mutableStateOf("") }
+    var confirmDeleteDoc by remember { mutableStateOf<DocumentEntity?>(null) }
 
     val folderPicker = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.OpenDocumentTree()
@@ -135,7 +136,7 @@ fun LibraryScreen(
                 ) {
                     Icon(Icons.Rounded.FolderOpen, contentDescription = null, modifier = Modifier.size(18.dp))
                     Spacer(Modifier.width(4.dp))
-                    Text("Scan")
+                    Text("Scan", maxLines = 1, softWrap = false)
                 }
                 Button(
                     onClick = {
@@ -161,7 +162,7 @@ fun LibraryScreen(
                 ) {
                     Icon(Icons.Rounded.NoteAdd, contentDescription = null, modifier = Modifier.size(18.dp))
                     Spacer(Modifier.width(4.dp))
-                    Text("Add")
+                    Text("Add", maxLines = 1, softWrap = false)
                 }
             }
         }
@@ -223,10 +224,7 @@ fun LibraryScreen(
             Text("Sort:", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
             sortModes.forEach { (key, label) ->
                 TextButton(
-                    onClick = {
-                        sortBy = key
-                        viewModel.setDefaultSort(key)
-                    }
+                    onClick = { viewModel.setDefaultSort(key) }
                 ) {
                     Text(
                         label,
@@ -310,8 +308,8 @@ fun LibraryScreen(
                                     false
                                 }
                                 SwipeToDismissBoxValue.EndToStart -> {
-                                    viewModel.deleteDocument(doc)
-                                    true
+                                    confirmDeleteDoc = doc
+                                    false
                                 }
                                 else -> false
                             }
@@ -444,6 +442,25 @@ fun LibraryScreen(
             },
             dismissButton = {
                 TextButton(onClick = { renameDoc = null }) { Text("Cancel") }
+            }
+        )
+    }
+
+    confirmDeleteDoc?.let { doc ->
+        AlertDialog(
+            onDismissRequest = { confirmDeleteDoc = null },
+            title = { Text("Remove from Library?") },
+            text = {
+                Text("\"${doc.title}\" will be removed from DOCVEXA. Your original file on the device will not be deleted.")
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    viewModel.deleteDocument(doc)
+                    confirmDeleteDoc = null
+                }) { Text("Remove", color = MaterialTheme.colorScheme.error) }
+            },
+            dismissButton = {
+                TextButton(onClick = { confirmDeleteDoc = null }) { Text("Cancel") }
             }
         )
     }

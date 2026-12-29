@@ -71,5 +71,28 @@ class DocvexaRepository(
     suspend fun clearHistory() = dao.clearSessions()
     suspend fun addCollection(name: String, colorHex: String) =
         dao.insertCollection(CollectionEntity(name = name, colorHex = colorHex))
+    suspend fun deduplicateExistingDocuments(): Int {
+        val all = dao.getAllDocuments()
+        val grouped = all.groupBy { doc ->
+            val cleanName = doc.fileName.trim().lowercase()
+            if (doc.sizeBytes > 0L) "${cleanName}__${doc.sizeBytes}"
+            else "${cleanName}__${doc.extension.lowercase()}"
+        }
+        var removed = 0
+        for ((_, group) in grouped) {
+            if (group.size <= 1) continue
+            val sorted = group.sortedWith(
+                compareByDescending<DocumentEntity> { it.openCount }
+                    .thenByDescending { it.lastOpenedAt ?: 0L }
+                    .thenBy { it.id }
+            )
+            for (extra in sorted.drop(1)) {
+                dao.deleteDocument(extra)
+                removed++
+            }
+        }
+        return removed
+    }
+
     suspend fun deleteCollection(col: CollectionEntity) = dao.deleteCollection(col)
 }

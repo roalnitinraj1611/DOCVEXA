@@ -107,7 +107,6 @@ export function SettingsView({
                   onUpdateSettings({
                     ...settings,
                     theme: 'dark',
-                    defaultReaderTheme: settings.defaultReaderTheme === 'sepia' ? 'sepia' : 'dark',
                   })
                 }
                 className={`flex items-center gap-1.5 rounded-lg px-3.5 py-2 text-xs font-medium transition-colors ${
@@ -124,7 +123,6 @@ export function SettingsView({
                   onUpdateSettings({
                     ...settings,
                     theme: 'light',
-                    defaultReaderTheme: settings.defaultReaderTheme === 'sepia' ? 'sepia' : 'light',
                   })
                 }
                 className={`flex items-center gap-1.5 rounded-lg px-3.5 py-2 text-xs font-medium transition-colors ${

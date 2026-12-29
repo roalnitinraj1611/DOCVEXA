@@ -145,12 +145,29 @@ fun SettingsScreen(viewModel: DocvexaViewModel) {
             }
         }
         item {
+            var confirmClearHistory by remember { mutableStateOf(false) }
             OutlinedButton(
-                onClick = { viewModel.clearHistory() },
+                onClick = { confirmClearHistory = true },
                 shape = RoundedCornerShape(14.dp),
                 modifier = Modifier.fillMaxWidth()
             ) {
                 Text("Clear Reading History")
+            }
+            if (confirmClearHistory) {
+                AlertDialog(
+                    onDismissRequest = { confirmClearHistory = false },
+                    title = { Text("Clear Reading History?") },
+                    text = { Text("All locally recorded reading sessions and stats will be cleared.") },
+                    confirmButton = {
+                        TextButton(onClick = {
+                            viewModel.clearHistory()
+                            confirmClearHistory = false
+                        }) { Text("Clear", color = MaterialTheme.colorScheme.error) }
+                    },
+                    dismissButton = {
+                        TextButton(onClick = { confirmClearHistory = false }) { Text("Cancel") }
+                    }
+                )
             }
         }
         item {

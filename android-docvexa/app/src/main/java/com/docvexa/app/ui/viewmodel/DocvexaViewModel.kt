@@ -52,6 +52,12 @@ class DocvexaViewModel(
     private val _toolBusy = MutableStateFlow(false)
     val toolBusy: StateFlow<Boolean> = _toolBusy.asStateFlow()
 
+    init {
+        viewModelScope.launch {
+            runCatching { repository.deduplicateExistingDocuments() }
+        }
+    }
+
     fun bookmarksFor(docId: Long): Flow<List<BookmarkEntity>> = repository.bookmarksFor(docId)
     fun annotationsFor(docId: Long): Flow<List<AnnotationEntity>> = repository.annotationsFor(docId)
 
@@ -191,6 +197,7 @@ class DocvexaViewModel(
     fun setAppLockEnabled(enabled: Boolean) = viewModelScope.launch { runCatching { settingsStore.setAppLockEnabled(enabled) } }
     fun setAutoRescanEnabled(enabled: Boolean) = viewModelScope.launch { runCatching { settingsStore.setAutoRescanEnabled(enabled) } }
     fun setGridView(grid: Boolean) = viewModelScope.launch { runCatching { settingsStore.setLibraryGridView(grid) } }
+    fun releasePdfCache() = viewModelScope.launch { runCatching { pdfEngine.closeRendererCache() } }
 
     fun mergePdfs(uris: List<Uri>, onDone: (File) -> Unit) = runPdfJob("Merging ${uris.size} PDFs…") {
         require(uris.size >= 2) { "Select at least 2 PDFs to merge." }

@@ -71,6 +71,7 @@ export default function App() {
   const fileInputRef = useRef<HTMLInputElement>(null);
   const folderInputRef = useRef<HTMLInputElement>(null);
   const tabSwipeRef = useRef<{ x: number; y: number } | null>(null);
+  const importingRef = useRef(false);
 
   const shouldIgnoreTabSwipe = (target: EventTarget | null): boolean => {
     let el = target as HTMLElement | null;
@@ -163,12 +164,12 @@ export default function App() {
     void handleUpdateSettings({
       ...settings,
       theme: nextTheme,
-      defaultReaderTheme: settings.defaultReaderTheme === 'sepia' ? 'sepia' : nextTheme,
     });
   };
 
   const handleImportFiles = async (fileList: File[], isFolder = false) => {
-    if (!fileList.length) return;
+    if (!fileList.length || importingRef.current) return;
+    importingRef.current = true;
     setScanProgress({ current: 0, total: fileList.length, fileName: fileList[0].name });
     try {
       const res = await importFilesIntoLibrary(
@@ -200,6 +201,7 @@ export default function App() {
     } catch (err) {
       pushToast('error', 'Scan failed', err instanceof Error ? err.message : 'Unable to scan selected files.');
     } finally {
+      importingRef.current = false;
       setScanProgress(null);
     }
   };

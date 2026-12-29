@@ -20,6 +20,15 @@ interface DocvexaDao {
     @Query("SELECT * FROM documents WHERE uri = :uri LIMIT 1")
     suspend fun getDocumentByUri(uri: String): DocumentEntity?
 
+    @Query("SELECT * FROM documents WHERE LOWER(fileName) = LOWER(:fileName) AND sizeBytes = :sizeBytes AND sizeBytes > 0 LIMIT 1")
+    suspend fun getDocumentBySignature(fileName: String, sizeBytes: Long): DocumentEntity?
+
+    @Query("SELECT * FROM documents WHERE LOWER(fileName) = LOWER(:fileName) AND LOWER(extension) = LOWER(:ext) LIMIT 1")
+    suspend fun getDocumentByNameAndExt(fileName: String, ext: String): DocumentEntity?
+
+    @Query("SELECT * FROM documents")
+    suspend fun getAllDocuments(): List<DocumentEntity>
+
     @Insert(onConflict = OnConflictStrategy.IGNORE)
     suspend fun insertDocument(doc: DocumentEntity): Long
 

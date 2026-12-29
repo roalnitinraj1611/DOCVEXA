@@ -235,7 +235,7 @@ export function OfficeReader({ doc, data, onBack, onProgress }: OfficeReaderProp
   };
 
   return (
-    <div ref={rootRef} className="flex h-screen flex-col bg-[var(--dv-canvas)] text-[var(--dv-text)]">
+    <div ref={rootRef} className="flex h-[100dvh] flex-col bg-[var(--dv-canvas)] text-[var(--dv-text)]">
       {/* Header */}
       <header className="flex shrink-0 items-center justify-between gap-2 overflow-x-auto border-b border-[var(--dv-border)] bg-[var(--dv-surface)] px-2.5 py-1.5 sm:px-4 sm:py-2.5">
         <div className="flex min-w-0 shrink items-center gap-2">
@@ -443,7 +443,7 @@ export function OfficeReader({ doc, data, onBack, onProgress }: OfficeReaderProp
                       <th className="w-12 border-b border-r border-[var(--dv-border)] px-2 py-2 text-center text-[11px] text-[var(--dv-text-muted)]">
                         #
                       </th>
-                      {Array.from({ length: Math.max(...filteredRows.map((r) => r.length), 1) }).map((_, cIdx) => (
+                      {Array.from({ length: filteredRows.reduce((m, r) => Math.max(m, r.length), 1) }).map((_, cIdx) => (
                         <th
                           key={cIdx}
                           className="border-b border-r border-[var(--dv-border)] px-3 py-2 text-[11px] font-medium text-[var(--dv-text-muted)]"

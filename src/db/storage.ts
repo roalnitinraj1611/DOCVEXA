@@ -14,7 +14,7 @@ const DB_VERSION = 1;
 
 export const DEFAULT_SETTINGS: AppSettings = {
   theme: 'dark',
-  defaultReaderTheme: 'dark',
+  defaultReaderTheme: 'light',
   defaultPdfMode: 'vertical',
   defaultSort: 'recent',
   epubFontFamily: 'serif',

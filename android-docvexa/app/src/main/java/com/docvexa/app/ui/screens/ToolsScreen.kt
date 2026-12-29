@@ -8,8 +8,10 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.detectDragGestures
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -172,9 +174,12 @@ fun ToolsScreen(viewModel: DocvexaViewModel) {
                 Column(Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Text("07. Images to PDF (Scan Filter)", style = MaterialTheme.typography.titleLarge)
                     Text("Bundle photos into an A4 PDF with optional crisp Magic B&W scan filter.", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        FilterChip(selected = !scanMagicBw, onClick = { scanMagicBw = false }, label = { Text("Original") })
-                        FilterChip(selected = scanMagicBw, onClick = { scanMagicBw = true }, label = { Text("Magic B&W") })
+                    Row(
+                        modifier = Modifier.horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        FilterChip(selected = !scanMagicBw, onClick = { scanMagicBw = false }, label = { Text("Original", maxLines = 1, softWrap = false) })
+                        FilterChip(selected = scanMagicBw, onClick = { scanMagicBw = true }, label = { Text("Magic B&W", maxLines = 1, softWrap = false) })
                     }
                     Button(enabled = !busy, onClick = { launchSafe { imagePicker.launch(arrayOf("image/*")) } }, shape = RoundedCornerShape(14.dp)) {
                         Text("Pick Images")

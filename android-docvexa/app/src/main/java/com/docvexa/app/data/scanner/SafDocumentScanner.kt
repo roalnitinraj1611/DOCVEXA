@@ -55,6 +55,29 @@ class SafDocumentScanner(
         }
     }
 
+    private suspend fun findExistingDuplicate(
+        uriStr: String,
+        finalName: String,
+        finalExt: String,
+        sizeBytes: Long
+    ): DocumentEntity? {
+        dao.getDocumentByUri(uriStr)?.let { return it }
+        if (sizeBytes > 0L) {
+            dao.getDocumentBySignature(finalName, sizeBytes)?.let { return it }
+        } else {
+            dao.getDocumentByNameAndExt(finalName, finalExt)?.let { return it }
+        }
+        return null
+    }
+
+    private fun signatureKey(finalName: String, finalExt: String, sizeBytes: Long): String {
+        return if (sizeBytes > 0L) {
+            "${finalName.trim().lowercase()}__$sizeBytes"
+        } else {
+            "${finalName.trim().lowercase()}__${finalExt.lowercase()}"
+        }
+    }
+
     /**
      * Imports one or more documents selected directly via OpenDocument / OpenMultipleDocuments
      * or an ACTION_VIEW intent. Works even for files inside restricted Downloads/Documents folders
@@ -64,6 +87,7 @@ class SafDocumentScanner(
         var discovered = 0
         var added = 0
         var skipped = 0
+        val seenKeys = mutableSetOf<String>()
 
         for (uri in uris) {
             persistReadPermission(uri)
@@ -77,15 +101,18 @@ class SafDocumentScanner(
             discovered++
 
             val uriStr = uri.toString()
-            if (dao.getDocumentByUri(uriStr) != null) {
+            val finalExt = ext.ifBlank { if (mime == "application/pdf") "pdf" else "bin" }
+            val finalName = if (rawName.contains('.')) rawName else "$rawName.$finalExt"
+            val cleanSize = meta.sizeBytes.coerceAtLeast(0L)
+            val sigKey = signatureKey(finalName, finalExt, cleanSize)
+
+            if (!seenKeys.add(sigKey) || findExistingDuplicate(uriStr, finalName, finalExt, cleanSize) != null) {
                 skipped++
                 continue
             }
 
-            val finalExt = ext.ifBlank { if (mime == "application/pdf") "pdf" else "bin" }
             val category = detectCategory(finalExt, mime)
             val pages = if (category == "pdf") readPdfPageCount(uri) else 1
-            val finalName = if (rawName.contains('.')) rawName else "$rawName.$finalExt"
             val entity = DocumentEntity(
                 uri = uriStr,
                 title = finalName.substringBeforeLast('.').ifBlank { finalName },
@@ -93,12 +120,12 @@ class SafDocumentScanner(
                 extension = finalExt,
                 mimeType = mime.ifBlank { defaultMimeFor(finalExt) },
                 category = category,
-                sizeBytes = meta.sizeBytes.coerceAtLeast(0L),
+                sizeBytes = cleanSize,
                 pageCount = pages.coerceAtLeast(1),
                 folderUri = null,
                 modifiedAt = meta.modifiedAt.takeIf { it > 0L } ?: System.currentTimeMillis()
             )
-            if (dao.insertDocument(entity) != -1L) added++
+            if (dao.insertDocument(entity) != -1L) added++ else skipped++
         }
 
         ScanSummary(discovered, added, skipped)
@@ -122,9 +149,12 @@ class SafDocumentScanner(
             return@withContext null
         }
 
+        val finalName = if (rawName.contains('.')) rawName else "$rawName.$finalExt"
+        val cleanSize = meta.sizeBytes.coerceAtLeast(0L)
+        findExistingDuplicate(uriStr, finalName, finalExt, cleanSize)?.let { return@withContext it.id }
+
         val category = detectCategory(finalExt, mime)
         val pages = if (category == "pdf") readPdfPageCount(uri) else 1
-        val finalName = if (rawName.contains('.')) rawName else "$rawName.$finalExt"
         val entity = DocumentEntity(
             uri = uriStr,
             title = finalName.substringBeforeLast('.').ifBlank { finalName },
@@ -132,13 +162,13 @@ class SafDocumentScanner(
             extension = finalExt,
             mimeType = mime.ifBlank { defaultMimeFor(finalExt) },
             category = category,
-            sizeBytes = meta.sizeBytes.coerceAtLeast(0L),
+            sizeBytes = cleanSize,
             pageCount = pages.coerceAtLeast(1),
             folderUri = null,
             modifiedAt = meta.modifiedAt.takeIf { it > 0L } ?: System.currentTimeMillis()
         )
         val inserted = dao.insertDocument(entity)
-        if (inserted != -1L) inserted else dao.getDocumentByUri(uriStr)?.id
+        if (inserted != -1L) inserted else findExistingDuplicate(uriStr, finalName, finalExt, cleanSize)?.id
     }
 
     suspend fun scanFolder(
@@ -152,6 +182,7 @@ class SafDocumentScanner(
         var discovered = 0
         var added = 0
         var skipped = 0
+        val seenKeys = mutableSetOf<String>()
 
         suspend fun indexEntry(
             childUri: Uri,
@@ -169,15 +200,18 @@ class SafDocumentScanner(
             onProgress(discovered, trimmed)
 
             val uriStr = childUri.toString()
-            if (dao.getDocumentByUri(uriStr) != null) {
+            val finalExt = ext.ifBlank { if (mime == "application/pdf") "pdf" else "bin" }
+            val finalName = if (trimmed.contains('.')) trimmed else "$trimmed.$finalExt"
+            val cleanSize = sizeBytes.coerceAtLeast(0L)
+            val sigKey = signatureKey(finalName, finalExt, cleanSize)
+
+            if (!seenKeys.add(sigKey) || findExistingDuplicate(uriStr, finalName, finalExt, cleanSize) != null) {
                 skipped++
                 return
             }
 
-            val finalExt = ext.ifBlank { if (mime == "application/pdf") "pdf" else "bin" }
             val category = detectCategory(finalExt, mime)
             val pages = if (category == "pdf") readPdfPageCount(childUri) else 1
-            val finalName = if (trimmed.contains('.')) trimmed else "$trimmed.$finalExt"
             val entity = DocumentEntity(
                 uri = uriStr,
                 title = finalName.substringBeforeLast('.').ifBlank { finalName },
@@ -185,12 +219,12 @@ class SafDocumentScanner(
                 extension = finalExt,
                 mimeType = mime.ifBlank { defaultMimeFor(finalExt) },
                 category = category,
-                sizeBytes = sizeBytes.coerceAtLeast(0L),
+                sizeBytes = cleanSize,
                 pageCount = pages.coerceAtLeast(1),
                 folderUri = treeUri.toString(),
                 modifiedAt = lastModified.takeIf { it > 0L } ?: System.currentTimeMillis()
             )
-            if (dao.insertDocument(entity) != -1L) added++
+            if (dao.insertDocument(entity) != -1L) added++ else skipped++
         }
 
         // Fast path: direct DocumentsContract query (1 IPC call per directory)

@@ -19,6 +19,7 @@ import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.calculatePan
 import androidx.compose.foundation.gestures.calculateZoom
 import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
@@ -41,13 +42,17 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.*
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.content.ContextCompat
@@ -56,6 +61,7 @@ import com.docvexa.app.data.local.ReadingSessionEntity
 import com.docvexa.app.data.pdf.PdfStroke
 import com.docvexa.app.ui.viewmodel.DocvexaViewModel
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -90,10 +96,13 @@ fun PdfReaderScreen(
     var bitmap by remember { mutableStateOf<Bitmap?>(null) }
     var textContent by remember { mutableStateOf<String?>(null) }
     var imageBitmap by remember { mutableStateOf<Bitmap?>(null) }
-    var scale by remember { mutableFloatStateOf(1f) }
-    var paperMode by remember(settings.isDarkTheme) {
-        mutableStateOf(if (settings.isDarkTheme) "dark" else "light")
-    } // dark, sepia, light
+    var scale by remember(doc?.id) { mutableFloatStateOf(1f) }
+    var panOffset by remember(doc?.id) { mutableStateOf(Offset.Zero) }
+    var viewportSize by remember { mutableStateOf(IntSize.Zero) }
+    var showOverflowMenu by remember { mutableStateOf(false) }
+    var paperMode by remember(settings.readerPaperMode) {
+        mutableStateOf(settings.readerPaperMode)
+    } // light, sepia, dark
     var drawTool by remember { mutableStateOf(DrawTool.NONE) }
     var selectedColor by remember { mutableStateOf(penPalette.first()) }
     var textSizeSp by remember { mutableFloatStateOf(15f) }
@@ -104,6 +113,13 @@ fun PdfReaderScreen(
     var keepScreenOn by remember { mutableStateOf(false) }
     var orientationMode by remember { mutableStateOf(0) } // 0=Auto, 1=Portrait, 2=Landscape
     var speaking by remember { mutableStateOf(false) }
+
+    fun clampOffset(raw: Offset, targetScale: Float, size: IntSize): Offset {
+        if (targetScale <= 1.02f || size.width <= 0 || size.height <= 0) return Offset.Zero
+        val maxX = ((targetScale - 1f) * size.width) / 2f
+        val maxY = ((targetScale - 1f) * size.height) / 2f
+        return Offset(raw.x.coerceIn(-maxX, maxX), raw.y.coerceIn(-maxY, maxY))
+    }
 
     val activity = context as? Activity
     val tts = remember(context) {
@@ -167,7 +183,10 @@ fun PdfReaderScreen(
     // Cached rendered bitmaps per page for smooth Vertical/Horizontal scrolling
     val pageBitmaps = remember(doc?.id) { mutableStateMapOf<Int, Bitmap>() }
     DisposableEffect(doc?.id) {
-        onDispose { pageBitmaps.clear() }
+        onDispose {
+            pageBitmaps.clear()
+            viewModel.releasePdfCache()
+        }
     }
     val totalPages = (doc?.pageCount ?: 1).coerceAtLeast(1)
     val pagerState = rememberPagerState(initialPage = pageIndex.coerceIn(0, totalPages - 1), pageCount = { totalPages })
@@ -205,13 +224,13 @@ fun PdfReaderScreen(
         }
         if (horizontalMode && scale != 1f) {
             scale = 1f
+            panOffset = Offset.Zero
         }
         if (activePoints.isNotEmpty()) activePoints = emptyList()
         when (doc.category) {
             "pdf" -> {
-                bitmap = viewModel.pdfEngine.renderPage(uri, pageIndex)
-                // Evict far-away rendered pages so 100+ page PDFs never trigger OutOfMemoryError
-                val staleKeys = pageBitmaps.keys.filter { (it - pageIndex).absoluteValue > 3 }
+                // Keep a 4-page buffer around the active page; PdfPageItem renders directly into pageBitmaps
+                val staleKeys = pageBitmaps.keys.filter { (it - pageIndex).absoluteValue > 4 }
                 staleKeys.forEach { pageBitmaps.remove(it) }
                 viewModel.saveProgress(doc.id, pageIndex, doc.pageCount)
             }
@@ -298,7 +317,13 @@ fun PdfReaderScreen(
                 exit = slideOutVertically { -it } + fadeOut()
             ) {
                 TopAppBar(
-                    title = { Text(doc?.title ?: "Reader", maxLines = 1) },
+                    title = {
+                        Text(
+                            text = doc?.title ?: "Reader",
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    },
                     navigationIcon = {
                         IconButton(onClick = onBack) {
                             Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = "Back")
@@ -307,32 +332,9 @@ fun PdfReaderScreen(
                     actions = {
                         if (doc?.category == "pdf") {
                             IconButton(onClick = {
-                                if (speaking) {
-                                    runCatching { tts?.stop() }
-                                    speaking = false
-                                } else if (tts != null) {
-                                    scope.launch {
-                                        val pageNum = pageIndex + 1
-                                        val extracted = runCatching {
-                                            viewModel.pdfEngine.extractTextFromPdf(Uri.parse(doc.uri), pageNum, pageNum)
-                                        }.getOrDefault("")
-                                        if (extracted.isNotBlank()) {
-                                            val ok = runCatching {
-                                                tts.speak(extracted.take(3500), TextToSpeech.QUEUE_FLUSH, null, "docvexa_pdf_tts")
-                                            }.isSuccess
-                                            speaking = ok
-                                        }
-                                    }
-                                }
-                            }) {
-                                Icon(
-                                    imageVector = if (speaking) Icons.Rounded.VolumeOff else Icons.Rounded.VolumeUp,
-                                    contentDescription = if (speaking) "Stop reading" else "Read page aloud",
-                                    tint = if (speaking) MaterialTheme.colorScheme.primary else LocalContentColor.current
-                                )
-                            }
-                            IconButton(onClick = {
                                 horizontalMode = !horizontalMode
+                                scale = 1f
+                                panOffset = Offset.Zero
                                 scope.launch {
                                     val target = pageIndex.coerceIn(0, totalPages - 1)
                                     if (horizontalMode) pagerState.scrollToPage(target)
@@ -355,42 +357,110 @@ fun PdfReaderScreen(
                                 )
                             }
                         }
-                        IconButton(onClick = {
-                            paperMode = when (paperMode) {
-                                "light" -> "sepia"
-                                "sepia" -> "dark"
-                                else -> "light"
+                        Box {
+                            IconButton(onClick = { showOverflowMenu = true }) {
+                                Icon(Icons.Rounded.MoreVert, contentDescription = "More reading options")
                             }
-                        }) {
-                            Icon(Icons.Rounded.Brightness6, contentDescription = "Paper Mode")
-                        }
-                        IconButton(onClick = { keepScreenOn = !keepScreenOn }) {
-                            Icon(
-                                imageVector = Icons.Rounded.LightMode,
-                                contentDescription = "Keep screen on",
-                                tint = if (keepScreenOn) MaterialTheme.colorScheme.secondary else LocalContentColor.current
-                            )
-                        }
-                        IconButton(onClick = { orientationMode = (orientationMode + 1) % 3 }) {
-                            Icon(
-                                imageVector = when (orientationMode) {
-                                    1 -> Icons.Rounded.StayCurrentPortrait
-                                    2 -> Icons.Rounded.StayCurrentLandscape
-                                    else -> Icons.Rounded.ScreenRotation
-                                },
-                                contentDescription = "Screen rotation lock",
-                                tint = if (orientationMode != 0) MaterialTheme.colorScheme.primary else LocalContentColor.current
-                            )
-                        }
-                        if (doc != null) {
-                            IconButton(onClick = {
-                                viewModel.addBookmark(doc.id, pageIndex + 1, "Page ${pageIndex + 1}")
-                            }) {
-                                Icon(Icons.Rounded.BookmarkAdd, contentDescription = "Bookmark")
+                            DropdownMenu(
+                                expanded = showOverflowMenu,
+                                onDismissRequest = { showOverflowMenu = false }
+                            ) {
+                                if (doc?.category == "pdf") {
+                                    DropdownMenuItem(
+                                        text = { Text(if (speaking) "Stop Read Aloud" else "Read Page Aloud") },
+                                        leadingIcon = {
+                                            Icon(
+                                                imageVector = if (speaking) Icons.Rounded.VolumeOff else Icons.Rounded.VolumeUp,
+                                                contentDescription = null
+                                            )
+                                        },
+                                        onClick = {
+                                            showOverflowMenu = false
+                                            if (speaking) {
+                                                runCatching { tts?.stop() }
+                                                speaking = false
+                                            } else if (tts != null) {
+                                                scope.launch {
+                                                    val pageNum = pageIndex + 1
+                                                    val extracted = runCatching {
+                                                        viewModel.pdfEngine.extractTextFromPdf(Uri.parse(doc.uri), pageNum, pageNum)
+                                                    }.getOrDefault("")
+                                                    if (extracted.isNotBlank()) {
+                                                        val ok = runCatching {
+                                                            tts.speak(extracted.take(3500), TextToSpeech.QUEUE_FLUSH, null, "docvexa_pdf_tts")
+                                                        }.isSuccess
+                                                        speaking = ok
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    )
+                                }
+                                DropdownMenuItem(
+                                    text = { Text("Paper: ${paperMode.replaceFirstChar { it.uppercase() }}") },
+                                    leadingIcon = { Icon(Icons.Rounded.Brightness6, contentDescription = null) },
+                                    onClick = {
+                                        showOverflowMenu = false
+                                        val nextMode = when (paperMode) {
+                                            "light" -> "sepia"
+                                            "sepia" -> "dark"
+                                            else -> "light"
+                                        }
+                                        paperMode = nextMode
+                                        viewModel.setReaderPaper(nextMode)
+                                    }
+                                )
+                                DropdownMenuItem(
+                                    text = { Text(if (keepScreenOn) "Keep Screen On: ON" else "Keep Screen On") },
+                                    leadingIcon = { Icon(Icons.Rounded.LightMode, contentDescription = null) },
+                                    onClick = {
+                                        showOverflowMenu = false
+                                        keepScreenOn = !keepScreenOn
+                                    }
+                                )
+                                DropdownMenuItem(
+                                    text = {
+                                        val label = when (orientationMode) {
+                                            1 -> "Rotation: Portrait"
+                                            2 -> "Rotation: Landscape"
+                                            else -> "Rotation: Auto"
+                                        }
+                                        Text(label)
+                                    },
+                                    leadingIcon = {
+                                        Icon(
+                                            imageVector = when (orientationMode) {
+                                                1 -> Icons.Rounded.StayCurrentPortrait
+                                                2 -> Icons.Rounded.StayCurrentLandscape
+                                                else -> Icons.Rounded.ScreenRotation
+                                            },
+                                            contentDescription = null
+                                        )
+                                    },
+                                    onClick = {
+                                        showOverflowMenu = false
+                                        orientationMode = (orientationMode + 1) % 3
+                                    }
+                                )
+                                if (doc != null) {
+                                    DropdownMenuItem(
+                                        text = { Text("Add Bookmark") },
+                                        leadingIcon = { Icon(Icons.Rounded.BookmarkAdd, contentDescription = null) },
+                                        onClick = {
+                                            showOverflowMenu = false
+                                            viewModel.addBookmark(doc.id, pageIndex + 1, "Page ${pageIndex + 1}")
+                                        }
+                                    )
+                                }
+                                DropdownMenuItem(
+                                    text = { Text("Clean Reading Mode") },
+                                    leadingIcon = { Icon(Icons.Rounded.Fullscreen, contentDescription = null) },
+                                    onClick = {
+                                        showOverflowMenu = false
+                                        chromeVisible = false
+                                    }
+                                )
                             }
-                        }
-                        IconButton(onClick = { chromeVisible = false }) {
-                            Icon(Icons.Rounded.Fullscreen, contentDescription = "Clean reading mode")
                         }
                     }
                 )
@@ -440,7 +510,7 @@ fun PdfReaderScreen(
                                 }
                             }
                             Row(
-                                modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 4.dp),
+                                modifier = Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 4.dp),
                                 verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.SpaceBetween
                             ) {
@@ -449,27 +519,48 @@ fun PdfReaderScreen(
                                     onClick = {
                                         val target = (pageIndex - 1).coerceAtLeast(0)
                                         pageIndex = target
+                                        scale = 1f
+                                        panOffset = Offset.Zero
                                         scope.launch {
                                             if (horizontalMode) pagerState.animateScrollToPage(target)
                                             else listState.animateScrollToItem(target)
                                         }
                                     }
-                                ) { Text("Prev") }
-                                TextButton(onClick = {
-                                    jumpInput = (pageIndex + 1).toString()
-                                    showJumpDialog = true
-                                }) { Text("${pageIndex + 1} / ${doc.pageCount}") }
+                                ) { Text("Prev", maxLines = 1, softWrap = false) }
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                ) {
+                                    TextButton(onClick = {
+                                        jumpInput = (pageIndex + 1).toString()
+                                        showJumpDialog = true
+                                    }) { Text("${pageIndex + 1} / ${doc.pageCount}", maxLines = 1, softWrap = false) }
+                                    if (scale > 1.05f) {
+                                        FilledTonalButton(
+                                            onClick = {
+                                                scale = 1f
+                                                panOffset = Offset.Zero
+                                            },
+                                            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp),
+                                            modifier = Modifier.height(30.dp)
+                                        ) {
+                                            Text("${(scale * 100).toInt()}% ✕", fontSize = 11.sp, maxLines = 1, softWrap = false)
+                                        }
+                                    }
+                                }
                                 TextButton(
                                     enabled = pageIndex + 1 < doc.pageCount,
                                     onClick = {
                                         val target = (pageIndex + 1).coerceAtMost(totalPages - 1)
                                         pageIndex = target
+                                        scale = 1f
+                                        panOffset = Offset.Zero
                                         scope.launch {
                                             if (horizontalMode) pagerState.animateScrollToPage(target)
                                             else listState.animateScrollToItem(target)
                                         }
                                     }
-                                ) { Text("Next") }
+                                ) { Text("Next", maxLines = 1, softWrap = false) }
                             }
                         }
                     }
@@ -481,17 +572,22 @@ fun PdfReaderScreen(
             modifier = Modifier
                 .fillMaxSize()
                 .background(bg)
-                .padding(if (chromeVisible) padding else PaddingValues(0.dp)),
+                .padding(if (chromeVisible) padding else PaddingValues(0.dp))
+                .clipToBounds()
+                .onSizeChanged { viewportSize = it },
             contentAlignment = Alignment.Center
         ) {
             when {
                 doc == null -> Text("Document not found.", color = fg)
                 doc.category == "pdf" -> {
+                    val isZoomed = scale > 1.05f
                     if (horizontalMode) {
                         HorizontalPager(
                             state = pagerState,
-                            userScrollEnabled = drawTool == DrawTool.NONE,
-                            modifier = Modifier.fillMaxSize()
+                            userScrollEnabled = drawTool == DrawTool.NONE && !isZoomed,
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .clipToBounds()
                         ) { pIdx ->
                             val pageOffset = (
                                 (pagerState.currentPage - pIdx) + pagerState.currentPageOffsetFraction
@@ -500,17 +596,26 @@ fun PdfReaderScreen(
                             Box(
                                 modifier = Modifier
                                     .fillMaxSize()
+                                    .clipToBounds()
                                     .graphicsLayer {
-                                        // Real-time 3D book page curl anchored on the spine edge
-                                        cameraDistance = 16f * density
-                                        val pivotX = if (pageOffset >= 0f) 0f else 1f
-                                        transformOrigin = TransformOrigin(pivotX, 0.5f)
-                                        rotationY = (-36f * pageOffset).coerceIn(-36f, 36f)
-                                        val depthScale = 1f - (0.045f * absOffset)
-                                        scaleX = depthScale
-                                        scaleY = depthScale
-                                        alpha = 1f - (0.18f * absOffset)
-                                        translationX = size.width * 0.06f * -pageOffset
+                                        if (!isZoomed) {
+                                            // Real-time 3D book page curl anchored on the spine edge
+                                            cameraDistance = 16f * density
+                                            val pivotX = if (pageOffset >= 0f) 0f else 1f
+                                            transformOrigin = TransformOrigin(pivotX, 0.5f)
+                                            rotationY = (-36f * pageOffset).coerceIn(-36f, 36f)
+                                            val depthScale = 1f - (0.045f * absOffset)
+                                            scaleX = depthScale
+                                            scaleY = depthScale
+                                            alpha = 1f - (0.18f * absOffset)
+                                            translationX = size.width * 0.06f * -pageOffset
+                                        } else {
+                                            rotationY = 0f
+                                            scaleX = 1f
+                                            scaleY = 1f
+                                            alpha = 1f
+                                            translationX = 0f
+                                        }
                                     }
                             ) {
                                 PdfPageItem(
@@ -521,8 +626,21 @@ fun PdfReaderScreen(
                                     fallbackBitmap = if (pIdx == pageIndex) bitmap else null,
                                     pageBitmaps = pageBitmaps,
                                     viewModel = viewModel,
-                                    scale = scale,
-                                    onScaleChange = { scale = it },
+                                    scale = if (pIdx == pageIndex) scale else 1f,
+                                    activeZoom = if (pIdx == pageIndex) scale else 1f,
+                                    panOffset = if (pIdx == pageIndex) panOffset else Offset.Zero,
+                                    handleZoomAndPan = true,
+                                    onScaleChange = { newScale ->
+                                        scale = newScale
+                                        panOffset = clampOffset(panOffset, newScale, viewportSize)
+                                    },
+                                    onPanChange = { delta ->
+                                        panOffset = clampOffset(panOffset + delta, scale, viewportSize)
+                                    },
+                                    onResetZoom = {
+                                        scale = 1f
+                                        panOffset = Offset.Zero
+                                    },
                                     onToggleChrome = { chromeVisible = !chromeVisible },
                                     colorFilter = colorFilter,
                                     drawTool = drawTool,
@@ -532,7 +650,7 @@ fun PdfReaderScreen(
                                     onActivePointsChange = { activePoints = it }
                                 )
                                 // Dynamic fold shadow while turning the page
-                                if (absOffset > 0.01f) {
+                                if (!isZoomed && absOffset > 0.01f) {
                                     Box(
                                         modifier = Modifier
                                             .fillMaxSize()
@@ -558,31 +676,90 @@ fun PdfReaderScreen(
                             }
                         }
                     } else {
-                        LazyColumn(
-                            state = listState,
-                            userScrollEnabled = drawTool == DrawTool.NONE,
-                            modifier = Modifier.fillMaxSize(),
-                            contentPadding = PaddingValues(vertical = 4.dp)
+                        Box(
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .clipToBounds()
+                                .pointerInput(drawTool, scale, viewportSize) {
+                                    if (drawTool == DrawTool.NONE) {
+                                        awaitEachGesture {
+                                            var currentScale = scale
+                                            var currentOffset = panOffset
+                                            do {
+                                                val event = awaitPointerEvent()
+                                                val pressedCount = event.changes.count { it.pressed }
+                                                if (pressedCount >= 2) {
+                                                    val zoomChange = event.calculateZoom()
+                                                    val panChange = event.calculatePan()
+                                                    if (zoomChange != 1f || panChange != Offset.Zero) {
+                                                        currentScale = (currentScale * zoomChange).coerceIn(1f, 3.5f)
+                                                        currentOffset = clampOffset(currentOffset + panChange, currentScale, viewportSize)
+                                                        scale = currentScale
+                                                        panOffset = currentOffset
+                                                        event.changes.forEach { it.consume() }
+                                                    }
+                                                } else if (pressedCount == 1 && currentScale > 1.05f) {
+                                                    val panChange = event.calculatePan()
+                                                    if (panChange.x.absoluteValue > 0.5f) {
+                                                        // Only pan horizontally on the outer wrapper so vertical scroll still works
+                                                        currentOffset = clampOffset(
+                                                            Offset(currentOffset.x + panChange.x, currentOffset.y),
+                                                            currentScale,
+                                                            viewportSize
+                                                        )
+                                                        panOffset = currentOffset
+                                                    }
+                                                }
+                                            } while (event.changes.any { it.pressed })
+                                        }
+                                    }
+                                }
                         ) {
-                            items(totalPages) { pIdx ->
-                                PdfPageItem(
-                                    docUri = doc.uri,
-                                    pIdx = pIdx,
-                                    currentPageIndex = pageIndex,
-                                    fillHeight = false,
-                                    fallbackBitmap = if (pIdx == pageIndex) bitmap else null,
-                                    pageBitmaps = pageBitmaps,
-                                    viewModel = viewModel,
-                                    scale = scale,
-                                    onScaleChange = { scale = it },
-                                    onToggleChrome = { chromeVisible = !chromeVisible },
-                                    colorFilter = colorFilter,
-                                    drawTool = drawTool,
-                                    selectedColor = selectedColor,
-                                    strokesMap = strokesMap,
-                                    activePoints = activePoints,
-                                    onActivePointsChange = { activePoints = it }
-                                )
+                            LazyColumn(
+                                state = listState,
+                                userScrollEnabled = drawTool == DrawTool.NONE,
+                                modifier = Modifier
+                                    .fillMaxSize()
+                                    .graphicsLayer {
+                                        scaleX = scale
+                                        scaleY = scale
+                                        translationX = if (scale > 1.02f) panOffset.x else 0f
+                                        translationY = if (scale > 1.02f) panOffset.y else 0f
+                                    },
+                                contentPadding = PaddingValues(vertical = 4.dp),
+                                verticalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                items(totalPages) { pIdx ->
+                                    PdfPageItem(
+                                        docUri = doc.uri,
+                                        pIdx = pIdx,
+                                        currentPageIndex = pageIndex,
+                                        fillHeight = false,
+                                        fallbackBitmap = if (pIdx == pageIndex) bitmap else null,
+                                        pageBitmaps = pageBitmaps,
+                                        viewModel = viewModel,
+                                        scale = 1f,
+                                        activeZoom = if (pIdx == pageIndex) scale else 1f,
+                                        panOffset = Offset.Zero,
+                                        handleZoomAndPan = false,
+                                        onScaleChange = { newScale ->
+                                            scale = newScale
+                                            panOffset = clampOffset(panOffset, newScale, viewportSize)
+                                        },
+                                        onPanChange = {},
+                                        onResetZoom = {
+                                            scale = 1f
+                                            panOffset = Offset.Zero
+                                        },
+                                        onToggleChrome = { chromeVisible = !chromeVisible },
+                                        colorFilter = colorFilter,
+                                        drawTool = drawTool,
+                                        selectedColor = selectedColor,
+                                        strokesMap = strokesMap,
+                                        activePoints = activePoints,
+                                        onActivePointsChange = { activePoints = it }
+                                    )
+                                }
                             }
                         }
                     }
@@ -593,52 +770,82 @@ fun PdfReaderScreen(
                         val siblingImages = remember(docs) { docs.filter { it.category == "image" } }
                         val imgIdx = siblingImages.indexOfFirst { it.id == doc.id }
                         var dragSum by remember(doc.id) { mutableFloatStateOf(0f) }
-                        Image(
-                            bitmap = bmp.asImageBitmap(),
-                            contentDescription = doc.title,
-                            contentScale = ContentScale.Fit,
+                        Box(
                             modifier = Modifier
                                 .fillMaxSize()
-                                .pointerInput(doc.id) {
-                                    detectTapGestures(
-                                        onTap = { chromeVisible = !chromeVisible },
-                                        onDoubleTap = { scale = if (scale > 1.2f) 1f else 2f }
-                                    )
-                                }
-                                .pointerInput(doc.id, scale, imgIdx, siblingImages.size) {
-                                    if (scale <= 1.05f && siblingImages.size > 1) {
-                                        detectHorizontalDragGestures(
-                                            onDragStart = { dragSum = 0f },
-                                            onHorizontalDrag = { _, delta -> dragSum += delta },
-                                            onDragEnd = {
-                                                if (dragSum < -110f && imgIdx in 0 until siblingImages.lastIndex) {
-                                                    onOpenDoc(siblingImages[imgIdx + 1].id)
-                                                } else if (dragSum > 110f && imgIdx > 0) {
-                                                    onOpenDoc(siblingImages[imgIdx - 1].id)
+                                .clipToBounds()
+                        ) {
+                            Image(
+                                bitmap = bmp.asImageBitmap(),
+                                contentDescription = doc.title,
+                                contentScale = ContentScale.Fit,
+                                modifier = Modifier
+                                    .fillMaxSize()
+                                    .pointerInput(doc.id, scale) {
+                                        detectTapGestures(
+                                            onTap = { chromeVisible = !chromeVisible },
+                                            onDoubleTap = {
+                                                if (scale > 1.2f) {
+                                                    scale = 1f
+                                                    panOffset = Offset.Zero
+                                                } else {
+                                                    scale = 2f
                                                 }
-                                                dragSum = 0f
                                             }
                                         )
                                     }
-                                }
-                                .pointerInput(doc.id, scale) {
-                                    awaitEachGesture {
-                                        var currentScale = scale
-                                        do {
-                                            val event = awaitPointerEvent()
-                                            if (event.changes.count { it.pressed } >= 2) {
-                                                val zoomChange = event.calculateZoom()
-                                                if (zoomChange != 1f) {
-                                                    currentScale = (currentScale * zoomChange).coerceIn(0.8f, 4f)
-                                                    scale = currentScale
-                                                    event.changes.forEach { it.consume() }
+                                    .pointerInput(doc.id, scale, imgIdx, siblingImages.size) {
+                                        if (scale <= 1.05f && siblingImages.size > 1) {
+                                            detectHorizontalDragGestures(
+                                                onDragStart = { dragSum = 0f },
+                                                onHorizontalDrag = { _, delta -> dragSum += delta },
+                                                onDragEnd = {
+                                                    if (dragSum < -110f && imgIdx in 0 until siblingImages.lastIndex) {
+                                                        onOpenDoc(siblingImages[imgIdx + 1].id)
+                                                    } else if (dragSum > 110f && imgIdx > 0) {
+                                                        onOpenDoc(siblingImages[imgIdx - 1].id)
+                                                    }
+                                                    dragSum = 0f
                                                 }
-                                            }
-                                        } while (event.changes.any { it.pressed })
+                                            )
+                                        }
                                     }
-                                }
-                                .graphicsLayer(scaleX = scale, scaleY = scale)
-                        )
+                                    .pointerInput(doc.id, scale, viewportSize) {
+                                        awaitEachGesture {
+                                            var currentScale = scale
+                                            var currentOffset = panOffset
+                                            do {
+                                                val event = awaitPointerEvent()
+                                                val pressedCount = event.changes.count { it.pressed }
+                                                if (pressedCount >= 2) {
+                                                    val zoomChange = event.calculateZoom()
+                                                    val panChange = event.calculatePan()
+                                                    if (zoomChange != 1f || panChange != Offset.Zero) {
+                                                        currentScale = (currentScale * zoomChange).coerceIn(1f, 4f)
+                                                        currentOffset = clampOffset(currentOffset + panChange, currentScale, viewportSize)
+                                                        scale = currentScale
+                                                        panOffset = currentOffset
+                                                        event.changes.forEach { it.consume() }
+                                                    }
+                                                } else if (pressedCount == 1 && currentScale > 1.05f) {
+                                                    val panChange = event.calculatePan()
+                                                    if (panChange != Offset.Zero) {
+                                                        currentOffset = clampOffset(currentOffset + panChange, currentScale, viewportSize)
+                                                        panOffset = currentOffset
+                                                        event.changes.forEach { it.consume() }
+                                                    }
+                                                }
+                                            } while (event.changes.any { it.pressed })
+                                        }
+                                    }
+                                    .graphicsLayer(
+                                        scaleX = scale,
+                                        scaleY = scale,
+                                        translationX = if (scale > 1.02f) panOffset.x else 0f,
+                                        translationY = if (scale > 1.02f) panOffset.y else 0f
+                                    )
+                            )
+                        }
                     }
                 }
                 textContent != null -> {
@@ -776,7 +983,12 @@ private fun PdfPageItem(
     pageBitmaps: MutableMap<Int, Bitmap>,
     viewModel: DocvexaViewModel,
     scale: Float,
+    activeZoom: Float = 1f,
+    panOffset: Offset,
+    handleZoomAndPan: Boolean,
     onScaleChange: (Float) -> Unit,
+    onPanChange: (Offset) -> Unit,
+    onResetZoom: () -> Unit,
     onToggleChrome: () -> Unit,
     colorFilter: ColorFilter?,
     drawTool: DrawTool,
@@ -785,12 +997,27 @@ private fun PdfPageItem(
     activePoints: List<Pair<Float, Float>>,
     onActivePointsChange: (List<Pair<Float, Float>>) -> Unit
 ) {
-    val rendered = pageBitmaps[pIdx] ?: fallbackBitmap
+    var hiResBitmap by remember(docUri, pIdx) { mutableStateOf<Bitmap?>(null) }
+    val rendered = hiResBitmap ?: pageBitmaps[pIdx] ?: fallbackBitmap
     val latestActivePoints by rememberUpdatedState(activePoints)
+    val latestScale by rememberUpdatedState(scale)
     LaunchedEffect(docUri, pIdx) {
         if (pageBitmaps[pIdx] == null) {
-            viewModel.pdfEngine.renderPage(Uri.parse(docUri), pIdx)?.let { bmp ->
+            viewModel.pdfEngine.renderPage(Uri.parse(docUri), pIdx, targetWidthPx = 1440)?.let { bmp ->
                 pageBitmaps[pIdx] = bmp
+            }
+        }
+    }
+    LaunchedEffect(docUri, pIdx, activeZoom) {
+        if (activeZoom <= 1.2f) {
+            hiResBitmap = null
+            return@LaunchedEffect
+        }
+        if (activeZoom > 1.35f) {
+            delay(180)
+            val targetW = (1440f * activeZoom.coerceAtMost(2.2f)).toInt().coerceIn(1600, 2800)
+            viewModel.pdfEngine.renderPage(Uri.parse(docUri), pIdx, targetWidthPx = targetW)?.let { crisp ->
+                hiResBitmap = crisp
             }
         }
     }
@@ -798,36 +1025,55 @@ private fun PdfPageItem(
         modifier = Modifier
             .fillMaxWidth()
             .then(if (fillHeight) Modifier.fillMaxHeight() else Modifier.aspectRatio(0.707f))
+            .clipToBounds()
             .padding(horizontal = 2.dp, vertical = if (fillHeight) 2.dp else 4.dp)
-            .graphicsLayer(scaleX = scale, scaleY = scale)
-            .pointerInput(drawTool, scale) {
+            .pointerInput(drawTool, handleZoomAndPan) {
                 if (drawTool == DrawTool.NONE) {
                     detectTapGestures(
                         onTap = { onToggleChrome() },
-                        onDoubleTap = { onScaleChange(if (scale > 1.2f) 1f else 2f) }
+                        onDoubleTap = {
+                            if (latestScale > 1.2f) onResetZoom()
+                            else onScaleChange(2f)
+                        }
                     )
                 }
             }
-            .pointerInput(drawTool, scale) {
-                if (drawTool == DrawTool.NONE) {
-                    // Pinch-only zoom: never consume 1-finger drags so HorizontalPager
-                    // left/right swipe and LazyColumn scrolling always work smoothly.
-                    awaitEachGesture {
-                        var currentScale = scale
-                        do {
-                            val event = awaitPointerEvent()
-                            val pressedCount = event.changes.count { it.pressed }
-                            if (pressedCount >= 2) {
-                                val zoomChange = event.calculateZoom()
-                                if (zoomChange != 1f) {
-                                    currentScale = (currentScale * zoomChange).coerceIn(1f, 3.5f)
-                                    onScaleChange(currentScale)
-                                    event.changes.forEach { it.consume() }
+            .then(
+                if (handleZoomAndPan && drawTool == DrawTool.NONE) {
+                    Modifier.pointerInput(drawTool, scale) {
+                        // Pinch-zoom & pan only when zoomed: never consume 1-finger drags at 1x
+                        // so HorizontalPager book-curl swipe always works smoothly.
+                        awaitEachGesture {
+                            var currentScale = scale
+                            do {
+                                val event = awaitPointerEvent()
+                                val pressedCount = event.changes.count { it.pressed }
+                                if (pressedCount >= 2) {
+                                    val zoomChange = event.calculateZoom()
+                                    val panChange = event.calculatePan()
+                                    if (zoomChange != 1f || panChange != Offset.Zero) {
+                                        currentScale = (currentScale * zoomChange).coerceIn(1f, 3.5f)
+                                        onScaleChange(currentScale)
+                                        if (currentScale > 1.05f) onPanChange(panChange)
+                                        event.changes.forEach { it.consume() }
+                                    }
+                                } else if (pressedCount == 1 && currentScale > 1.05f) {
+                                    val panChange = event.calculatePan()
+                                    if (panChange != Offset.Zero) {
+                                        onPanChange(panChange)
+                                        event.changes.forEach { it.consume() }
+                                    }
                                 }
-                            }
-                        } while (event.changes.any { it.pressed })
+                            } while (event.changes.any { it.pressed })
+                        }
                     }
-                }
+                } else Modifier
+            )
+            .graphicsLayer {
+                scaleX = scale
+                scaleY = scale
+                translationX = if (scale > 1.02f) panOffset.x else 0f
+                translationY = if (scale > 1.02f) panOffset.y else 0f
             },
         contentAlignment = Alignment.Center
     ) {

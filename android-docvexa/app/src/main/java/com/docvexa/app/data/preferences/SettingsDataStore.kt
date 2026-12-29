@@ -16,7 +16,7 @@ private val Context.dataStore by preferencesDataStore(name = "docvexa_settings")
 
 data class UserSettings(
     val isDarkTheme: Boolean = true,
-    val readerPaperMode: String = "dark", // dark, sepia, light
+    val readerPaperMode: String = "light", // dark, sepia, light
     val defaultSort: String = "recent", // recent, name, date, size
     val dailyGoalMinutes: Int = 30,
     val onboardingCompleted: Boolean = false,
@@ -45,7 +45,7 @@ class SettingsDataStore(private val context: Context) {
         .map { prefs ->
             UserSettings(
                 isDarkTheme = prefs[Keys.DARK_THEME] ?: true,
-                readerPaperMode = prefs[Keys.READER_PAPER] ?: "dark",
+                readerPaperMode = prefs[Keys.READER_PAPER] ?: "light",
                 defaultSort = prefs[Keys.DEFAULT_SORT] ?: "recent",
                 dailyGoalMinutes = prefs[Keys.DAILY_GOAL] ?: 30,
                 onboardingCompleted = prefs[Keys.ONBOARDING_DONE] ?: false,

@@ -16,6 +16,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.unit.dp
@@ -46,7 +47,7 @@ class MainActivity : FragmentActivity() {
             )
             val settings by vm.settings.collectAsState()
             val incomingUri by incomingUriState
-            var isUnlocked by remember { mutableStateOf(false) }
+            var isUnlocked by rememberSaveable { mutableStateOf(false) }
             var lockError by remember { mutableStateOf<String?>(null) }
             var crashReport by remember { mutableStateOf(previousCrash) }
 

@@ -32,13 +32,44 @@ data class PdfStroke(
  */
 class PdfEngine(private val context: Context) {
     private val renderMutex = Mutex()
+    private var cachedUriKey: String? = null
+    private var cachedPfd: android.os.ParcelFileDescriptor? = null
+    private var cachedRenderer: PdfRenderer? = null
+
+    private fun getOrOpenRendererLocked(uri: Uri): PdfRenderer? {
+        val key = uri.toString()
+        if (cachedUriKey == key && cachedRenderer != null) {
+            return cachedRenderer
+        }
+        closeRendererLocked()
+        val pfd = context.contentResolver.openFileDescriptor(uri, "r") ?: return null
+        val renderer = runCatching { PdfRenderer(pfd) }.getOrNull()
+        if (renderer == null) {
+            runCatching { pfd.close() }
+            return null
+        }
+        cachedUriKey = key
+        cachedPfd = pfd
+        cachedRenderer = renderer
+        return renderer
+    }
+
+    private fun closeRendererLocked() {
+        runCatching { cachedRenderer?.close() }
+        runCatching { cachedPfd?.close() }
+        cachedRenderer = null
+        cachedPfd = null
+        cachedUriKey = null
+    }
+
+    suspend fun closeRendererCache() = withContext(Dispatchers.IO) {
+        renderMutex.withLock { closeRendererLocked() }
+    }
 
     suspend fun getPageCount(uri: Uri): Int = withContext(Dispatchers.IO) {
         renderMutex.withLock {
             runCatching {
-                context.contentResolver.openFileDescriptor(uri, "r")?.use { pfd ->
-                    PdfRenderer(pfd).use { renderer -> renderer.pageCount }
-                } ?: 0
+                getOrOpenRendererLocked(uri)?.pageCount ?: 0
             }.getOrDefault(0)
         }
     }
@@ -72,25 +103,31 @@ class PdfEngine(private val context: Context) {
     suspend fun renderPage(
         uri: Uri,
         pageIndex: Int,
-        targetWidthPx: Int = 1200
+        targetWidthPx: Int = 1440
     ): Bitmap? = withContext(Dispatchers.IO) {
         renderMutex.withLock {
-            runCatching {
-                context.contentResolver.openFileDescriptor(uri, "r")?.use { pfd ->
-                    PdfRenderer(pfd).use { renderer ->
-                        if (pageIndex !in 0 until renderer.pageCount) return@use null
-                        renderer.openPage(pageIndex).use { page ->
-                            val scale = targetWidthPx.toFloat() / page.width.coerceAtLeast(1)
-                            val w = (page.width * scale).toInt().coerceAtLeast(1)
-                            val h = (page.height * scale).toInt().coerceAtLeast(1)
-                            val bitmap = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
-                            Canvas(bitmap).drawColor(Color.WHITE)
-                            page.render(bitmap, null, null, PdfRenderer.Page.RENDER_MODE_FOR_DISPLAY)
-                            bitmap
-                        }
-                    }
+            fun attempt(): Bitmap? {
+                val renderer = getOrOpenRendererLocked(uri) ?: return null
+                if (pageIndex !in 0 until renderer.pageCount) return null
+                return renderer.openPage(pageIndex).use { page ->
+                    val rawScale = targetWidthPx.toFloat() / page.width.coerceAtLeast(1)
+                    val maxDimPx = 2880f
+                    val rawW = (page.width * rawScale).coerceAtLeast(1f)
+                    val rawH = (page.height * rawScale).coerceAtLeast(1f)
+                    val clamp = if (maxOf(rawW, rawH) > maxDimPx) maxDimPx / maxOf(rawW, rawH) else 1f
+                    val w = (rawW * clamp).toInt().coerceAtLeast(1)
+                    val h = (rawH * clamp).toInt().coerceAtLeast(1)
+                    val bitmap = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
+                    Canvas(bitmap).drawColor(Color.WHITE)
+                    page.render(bitmap, null, null, PdfRenderer.Page.RENDER_MODE_FOR_DISPLAY)
+                    bitmap
                 }
-            }.getOrNull()
+            }
+            runCatching { attempt() }.getOrElse {
+                // Retry once in case cached file descriptor went stale
+                closeRendererLocked()
+                runCatching { attempt() }.getOrNull()
+            }
         }
     }
 
@@ -369,9 +406,11 @@ class PdfEngine(private val context: Context) {
                 val info = PdfDocument.PageInfo.Builder(pageWidth, pageHeight, written + 1).create()
                 val page = doc.startPage(info)
                 page.canvas.drawColor(Color.WHITE)
-                val ratio = minOf((pageWidth - 48f) / bmp.width, (pageHeight - 48f) / bmp.height)
-                val drawW = (bmp.width * ratio).toInt().coerceAtLeast(1)
-                val drawH = (bmp.height * ratio).toInt().coerceAtLeast(1)
+                val bw = bmp.width.coerceAtLeast(1)
+                val bh = bmp.height.coerceAtLeast(1)
+                val ratio = minOf((pageWidth - 48f) / bw, (pageHeight - 48f) / bh)
+                val drawW = (bw * ratio).toInt().coerceAtLeast(1)
+                val drawH = (bh * ratio).toInt().coerceAtLeast(1)
                 val scaled = Bitmap.createScaledBitmap(bmp, drawW, drawH, true)
                 page.canvas.drawBitmap(scaled, (pageWidth - drawW) / 2f, (pageHeight - drawH) / 2f, scanPaint)
                 doc.finishPage(page)
@@ -550,9 +589,12 @@ class PdfEngine(private val context: Context) {
                             if (idx >= renderer.pageCount) break
                             renderer.openPage(idx).use { src ->
                                 val bmp = renderForPrint(src, 1.6f)
-                                val scale = minOf(cellW.toFloat() / src.width, cellH.toFloat() / src.height)
-                                val dw = (src.width * scale).toInt()
-                                val dh = (src.height * scale).toInt()
+                                val scale = minOf(
+                                    cellW.toFloat() / src.width.coerceAtLeast(1),
+                                    cellH.toFloat() / src.height.coerceAtLeast(1)
+                                )
+                                val dw = (src.width * scale).toInt().coerceAtLeast(1)
+                                val dh = (src.height * scale).toInt().coerceAtLeast(1)
                                 val left = pad + slot * (cellW + pad) + (cellW - dw) / 2
                                 val top = pad + (cellH - dh) / 2
                                 val rect = Rect(left, top, left + dw, top + dh)
@@ -581,12 +623,13 @@ class PdfEngine(private val context: Context) {
         context.contentResolver.openInputStream(uri)?.use { stream ->
             val doc = PDDocument.load(stream)
             try {
+                if (doc.numberOfPages <= 0) return@withContext ""
+                val safeStart = startPage1Based.coerceIn(1, doc.numberOfPages)
+                val safeEnd = if (endPage1Based in safeStart..doc.numberOfPages) endPage1Based else doc.numberOfPages
                 val stripper = PDFTextStripper().apply {
                     sortByPosition = true
-                    startPage = startPage1Based.coerceAtLeast(1)
-                    if (endPage1Based in startPage..doc.numberOfPages) {
-                        endPage = endPage1Based
-                    }
+                    startPage = safeStart
+                    endPage = safeEnd
                 }
                 stripper.getText(doc).trim()
             } finally {
@@ -606,8 +649,13 @@ class PdfEngine(private val context: Context) {
     }
 
     private fun renderForPrint(page: PdfRenderer.Page, scale: Float): Bitmap {
-        val w = (page.width * scale).toInt().coerceAtLeast(1)
-        val h = (page.height * scale).toInt().coerceAtLeast(1)
+        val rawW = (page.width.coerceAtLeast(1) * scale)
+        val rawH = (page.height.coerceAtLeast(1) * scale)
+        val maxDim = 2200f
+        val longest = maxOf(rawW, rawH)
+        val clampFactor = if (longest > maxDim) maxDim / longest else 1f
+        val w = (rawW * clampFactor).toInt().coerceAtLeast(1)
+        val h = (rawH * clampFactor).toInt().coerceAtLeast(1)
         val bmp = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
         Canvas(bmp).drawColor(Color.WHITE)
         page.render(bmp, null, null, PdfRenderer.Page.RENDER_MODE_FOR_PRINT)

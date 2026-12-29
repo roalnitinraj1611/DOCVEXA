@@ -8,6 +8,7 @@ import {
   ChevronRight,
   Lightbulb,
   List,
+  MoreVertical,
   Search,
   Volume2,
   VolumeX,
@@ -107,6 +108,7 @@ export function EpubReader({
   const [chromeVisible, setChromeVisible] = useState(true);
   const [speaking, setSpeaking] = useState(false);
   const [flipDir, setFlipDir] = useState<'next' | 'prev' | null>(null);
+  const [showMoreMenu, setShowMoreMenu] = useState(false);
   const wakeLock = useWakeLock();
   const swipeStartRef = useRef<{ x: number; y: number } | null>(null);
   const swipedRef = useRef(false);
@@ -260,7 +262,7 @@ export function EpubReader({
 
   return (
     <div
-      className="relative flex h-screen flex-col transition-colors"
+      className="relative flex h-[100dvh] flex-col transition-colors"
       style={{ backgroundColor: paperStyles.bg, color: paperStyles.fg }}
     >
       {chromeVisible && (
@@ -288,7 +290,7 @@ export function EpubReader({
             </div>
           </div>
 
-          <div className="flex shrink-0 items-center gap-1 sm:gap-1.5">
+          <div className="relative flex shrink-0 items-center gap-1 sm:gap-1.5">
             <button
               type="button"
               onClick={() => setDrawerOpen((d) => (d === 'toc' ? 'none' : 'toc'))}
@@ -307,6 +309,101 @@ export function EpubReader({
             >
               Aa
             </button>
+
+            {/* Mobile overflow menu so header title never overlaps buttons */}
+            <div className="relative sm:hidden">
+              <button
+                type="button"
+                onClick={() => setShowMoreMenu((v) => !v)}
+                className="flex h-8 w-8 items-center justify-center rounded-lg border"
+                style={{ borderColor: paperStyles.border }}
+                aria-label="More reading tools"
+              >
+                <MoreVertical className="h-4 w-4" />
+              </button>
+              {showMoreMenu && (
+                <>
+                  <div className="fixed inset-0 z-30" onClick={() => setShowMoreMenu(false)} />
+                  <div
+                    className="absolute right-0 top-10 z-40 w-48 rounded-xl border p-1.5 shadow-2xl"
+                    style={{ backgroundColor: paperStyles.bg, borderColor: paperStyles.border }}
+                  >
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setShowMoreMenu(false);
+                        setDrawerOpen((d) => (d === 'search' ? 'none' : 'search'));
+                      }}
+                      className="flex w-full items-center gap-2.5 rounded-lg px-2.5 py-2 text-left text-xs"
+                    >
+                      <Search className="h-4 w-4" />
+                      <span>Search Book</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setShowMoreMenu(false);
+                        if (isBookmarked) {
+                          const match = bookmarks.find((b) => b.chapterIndex === chapterIdx);
+                          if (match) onDeleteBookmark(match.id);
+                        } else if (current) {
+                          onAddBookmark({
+                            id: makeId('bm'),
+                            documentId: doc.id,
+                            label: current.title,
+                            page: chapterIdx + 1,
+                            chapterIndex: chapterIdx,
+                            createdAt: Date.now(),
+                          });
+                        }
+                      }}
+                      className="flex w-full items-center gap-2.5 rounded-lg px-2.5 py-2 text-left text-xs"
+                    >
+                      {isBookmarked ? (
+                        <Bookmark className="h-4 w-4" style={{ fill: paperStyles.gold, color: paperStyles.gold }} />
+                      ) : (
+                        <BookmarkPlus className="h-4 w-4" />
+                      )}
+                      <span>{isBookmarked ? 'Remove Bookmark' : 'Bookmark Chapter'}</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setShowMoreMenu(false);
+                        if (speaking) {
+                          stopSpeaking();
+                          setSpeaking(false);
+                          return;
+                        }
+                        if (!isTtsSupported() || !current) return;
+                        const ok = speakText(current.plainText, {
+                          onEnd: () => setSpeaking(false),
+                          onError: () => setSpeaking(false),
+                        });
+                        setSpeaking(ok);
+                      }}
+                      className="flex w-full items-center gap-2.5 rounded-lg px-2.5 py-2 text-left text-xs"
+                    >
+                      {speaking ? <VolumeX className="h-4 w-4" style={{ color: paperStyles.accent }} /> : <Volume2 className="h-4 w-4" />}
+                      <span>{speaking ? 'Stop Read Aloud' : 'Read Chapter Aloud'}</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setShowMoreMenu(false);
+                        void wakeLock.toggle();
+                      }}
+                      className="flex w-full items-center gap-2.5 rounded-lg px-2.5 py-2 text-left text-xs"
+                    >
+                      <Lightbulb className="h-4 w-4" style={{ color: wakeLock.active ? paperStyles.gold : undefined }} />
+                      <span>{wakeLock.active ? 'Screen Awake: ON' : 'Keep Screen On'}</span>
+                    </button>
+                  </div>
+                </>
+              )}
+            </div>
+
+            {/* Desktop inline controls */}
             <button
               type="button"
               onClick={() => {
@@ -322,7 +419,7 @@ export function EpubReader({
                 });
                 setSpeaking(ok);
               }}
-              className="flex h-8 w-8 items-center justify-center rounded-lg border sm:h-9 sm:w-9"
+              className="hidden h-9 w-9 items-center justify-center rounded-lg border sm:flex"
               style={{
                 borderColor: speaking ? paperStyles.accent : paperStyles.border,
                 color: speaking ? paperStyles.accent : undefined,
@@ -335,7 +432,7 @@ export function EpubReader({
             <button
               type="button"
               onClick={() => void wakeLock.toggle()}
-              className="flex h-8 w-8 items-center justify-center rounded-lg border sm:h-9 sm:w-9"
+              className="hidden h-9 w-9 items-center justify-center rounded-lg border sm:flex"
               style={{
                 borderColor: wakeLock.active ? paperStyles.gold : paperStyles.border,
                 color: wakeLock.active ? paperStyles.gold : undefined,
@@ -348,7 +445,7 @@ export function EpubReader({
             <button
               type="button"
               onClick={() => setDrawerOpen((d) => (d === 'search' ? 'none' : 'search'))}
-              className="flex h-8 w-8 items-center justify-center rounded-lg border sm:h-9 sm:w-9"
+              className="hidden h-9 w-9 items-center justify-center rounded-lg border sm:flex"
               style={{ borderColor: paperStyles.border }}
               aria-label="Search book"
             >
@@ -371,7 +468,7 @@ export function EpubReader({
                   });
                 }
               }}
-              className="flex h-8 w-8 items-center justify-center rounded-lg border sm:h-9 sm:w-9"
+              className="hidden h-9 w-9 items-center justify-center rounded-lg border sm:flex"
               style={{ borderColor: paperStyles.border }}
               aria-label="Bookmark chapter"
             >
@@ -651,7 +748,7 @@ export function EpubReader({
             <div className="dv-book-stage relative min-h-full w-full">
               <div
                 aria-hidden="true"
-                className="dv-book-spine-shadow pointer-events-none fixed inset-y-0 left-0 z-10 w-8"
+                className="dv-book-spine-shadow pointer-events-none absolute inset-y-0 left-0 z-10 w-8"
               />
               <article
                 key={chapterIdx}
@@ -742,7 +839,7 @@ export function EpubReader({
         <button
           type="button"
           onClick={() => setChromeVisible(true)}
-          className="fixed bottom-3 right-3 z-30 rounded-lg bg-black/60 px-2.5 py-1 font-mono-num text-[11px] text-white/90 backdrop-blur-sm"
+          className="absolute bottom-3 right-3 z-30 rounded-lg bg-black/60 px-2.5 py-1 font-mono-num text-[11px] text-white/90 backdrop-blur-sm"
           aria-label="Show reading controls"
         >
           Ch {chapterIdx + 1} / {chapters.length}
@@ -751,7 +848,7 @@ export function EpubReader({
 
       {chapters.length > 0 && (
         <div
-          className="pointer-events-none fixed inset-x-0 bottom-0 z-40 h-[2px]"
+          className="pointer-events-none absolute inset-x-0 bottom-0 z-40 h-[2px]"
           style={{ backgroundColor: theme === 'dark' ? 'rgba(255,255,255,0.1)' : 'rgba(0,0,0,0.1)' }}
         >
           <div
