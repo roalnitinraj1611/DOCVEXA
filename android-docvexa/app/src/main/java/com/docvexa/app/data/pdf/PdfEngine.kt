@@ -111,9 +111,9 @@ class PdfEngine(private val context: Context) {
                 if (pageIndex !in 0 until renderer.pageCount) return null
                 return renderer.openPage(pageIndex).use { page ->
                     val rawScale = targetWidthPx.toFloat() / page.width.coerceAtLeast(1)
-                    val maxDimPx = 2880f
-                    val rawW = (page.width * rawScale).coerceAtLeast(1f)
-                    val rawH = (page.height * rawScale).coerceAtLeast(1f)
+                    val maxDimPx = 2200f
+                    val rawW = (page.width.coerceAtLeast(1) * rawScale).coerceAtLeast(1f)
+                    val rawH = (page.height.coerceAtLeast(1) * rawScale).coerceAtLeast(1f)
                     val clamp = if (maxOf(rawW, rawH) > maxDimPx) maxDimPx / maxOf(rawW, rawH) else 1f
                     val w = (rawW * clamp).toInt().coerceAtLeast(1)
                     val h = (rawH * clamp).toInt().coerceAtLeast(1)
@@ -142,7 +142,7 @@ class PdfEngine(private val context: Context) {
                         for (i in 0 until renderer.pageCount) {
                             renderer.openPage(i).use { src ->
                                 val bmp = renderForPrint(src, 2f)
-                                val info = PdfDocument.PageInfo.Builder(src.width, src.height, outPageNum++).create()
+                                val info = PdfDocument.PageInfo.Builder(src.width.coerceAtLeast(1), src.height.coerceAtLeast(1), outPageNum++).create()
                                 val dst = outputDoc.startPage(info)
                                 drawScaled(dst.canvas, bmp, src.width, src.height)
                                 outputDoc.finishPage(dst)
@@ -177,7 +177,7 @@ class PdfEngine(private val context: Context) {
                     valid.forEachIndexed { idx, pNum ->
                         renderer.openPage(pNum - 1).use { src ->
                             val bmp = renderForPrint(src, 2f)
-                            val info = PdfDocument.PageInfo.Builder(src.width, src.height, idx + 1).create()
+                            val info = PdfDocument.PageInfo.Builder(src.width.coerceAtLeast(1), src.height.coerceAtLeast(1), idx + 1).create()
                             val dst = outputDoc.startPage(info)
                             drawScaled(dst.canvas, bmp, src.width, src.height)
                             outputDoc.finishPage(dst)
@@ -205,7 +205,7 @@ class PdfEngine(private val context: Context) {
                     try {
                         renderer.openPage(i).use { src ->
                             val bmp = renderForPrint(src, 2f)
-                            val info = PdfDocument.PageInfo.Builder(src.width, src.height, 1).create()
+                            val info = PdfDocument.PageInfo.Builder(src.width.coerceAtLeast(1), src.height.coerceAtLeast(1), 1).create()
                             val dst = doc.startPage(info)
                             drawScaled(dst.canvas, bmp, src.width, src.height)
                             doc.finishPage(dst)
@@ -237,7 +237,7 @@ class PdfEngine(private val context: Context) {
                     for (i in 0 until renderer.pageCount) {
                         renderer.openPage(i).use { src ->
                             val bmp = renderForPrint(src, qualityScale.coerceIn(0.8f, 1.8f))
-                            val info = PdfDocument.PageInfo.Builder(src.width, src.height, i + 1).create()
+                            val info = PdfDocument.PageInfo.Builder(src.width.coerceAtLeast(1), src.height.coerceAtLeast(1), i + 1).create()
                             val dst = outputDoc.startPage(info)
                             drawScaled(dst.canvas, bmp, src.width, src.height)
                             outputDoc.finishPage(dst)
@@ -268,8 +268,8 @@ class PdfEngine(private val context: Context) {
                             val rotated = Bitmap.createBitmap(bmp, 0, 0, bmp.width, bmp.height, matrix, true)
                             bmp.recycle()
                             val swap = (degrees.toInt() % 180) != 0
-                            val pw = if (swap) src.height else src.width
-                            val ph = if (swap) src.width else src.height
+                            val pw = (if (swap) src.height else src.width).coerceAtLeast(1)
+                            val ph = (if (swap) src.width else src.height).coerceAtLeast(1)
                             val info = PdfDocument.PageInfo.Builder(pw, ph, i + 1).create()
                             val dst = outputDoc.startPage(info)
                             drawScaled(dst.canvas, rotated, pw, ph)
@@ -307,7 +307,7 @@ class PdfEngine(private val context: Context) {
                     for (i in 0 until renderer.pageCount) {
                         renderer.openPage(i).use { src ->
                             val bmp = renderForPrint(src, 2f)
-                            val info = PdfDocument.PageInfo.Builder(src.width, src.height, i + 1).create()
+                            val info = PdfDocument.PageInfo.Builder(src.width.coerceAtLeast(1), src.height.coerceAtLeast(1), i + 1).create()
                             val dst = outputDoc.startPage(info)
                             drawScaled(dst.canvas, bmp, src.width, src.height)
                             dst.canvas.save()
@@ -342,7 +342,7 @@ class PdfEngine(private val context: Context) {
                     for (i in 0 until renderer.pageCount) {
                         renderer.openPage(i).use { src ->
                             val bmp = renderForPrint(src, 2f)
-                            val info = PdfDocument.PageInfo.Builder(src.width, src.height, i + 1).create()
+                            val info = PdfDocument.PageInfo.Builder(src.width.coerceAtLeast(1), src.height.coerceAtLeast(1), i + 1).create()
                             val dst = outputDoc.startPage(info)
                             drawScaled(dst.canvas, bmp, src.width, src.height)
                             val pageStrokes = strokesByPage[i].orEmpty()
@@ -458,7 +458,7 @@ class PdfEngine(private val context: Context) {
                     for (i in 0 until renderer.pageCount) {
                         renderer.openPage(i).use { src ->
                             val bmp = renderForPrint(src, 2f)
-                            val info = PdfDocument.PageInfo.Builder(src.width, src.height, i + 1).create()
+                            val info = PdfDocument.PageInfo.Builder(src.width.coerceAtLeast(1), src.height.coerceAtLeast(1), i + 1).create()
                             val dst = outputDoc.startPage(info)
                             drawScaled(dst.canvas, bmp, src.width, src.height)
                             if (i == targetIdx && signatureStrokes.isNotEmpty()) {
@@ -507,7 +507,7 @@ class PdfEngine(private val context: Context) {
                     for (i in 0 until total) {
                         renderer.openPage(i).use { src ->
                             val bmp = renderForPrint(src, 2f)
-                            val info = PdfDocument.PageInfo.Builder(src.width, src.height, i + 1).create()
+                            val info = PdfDocument.PageInfo.Builder(src.width.coerceAtLeast(1), src.height.coerceAtLeast(1), i + 1).create()
                             val dst = outputDoc.startPage(info)
                             drawScaled(dst.canvas, bmp, src.width, src.height)
                             dst.canvas.drawText(
@@ -544,7 +544,7 @@ class PdfEngine(private val context: Context) {
                     for (i in 0 until renderer.pageCount) {
                         renderer.openPage(i).use { src ->
                             val bmp = renderForPrint(src, 1.5f)
-                            val info = PdfDocument.PageInfo.Builder(src.width, src.height, i + 1).create()
+                            val info = PdfDocument.PageInfo.Builder(src.width.coerceAtLeast(1), src.height.coerceAtLeast(1), i + 1).create()
                             val dst = outputDoc.startPage(info)
                             dst.canvas.drawBitmap(bmp, null, Rect(0, 0, src.width, src.height), paint)
                             outputDoc.finishPage(dst)

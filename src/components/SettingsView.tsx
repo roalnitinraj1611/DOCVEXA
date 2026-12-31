@@ -56,6 +56,7 @@ export function SettingsView({
   const [pinDraft, setPinDraft] = useState('');
   const [pinError, setPinError] = useState('');
   const [showLicenses, setShowLicenses] = useState(false);
+  const [confirmAction, setConfirmAction] = useState<'history' | 'wipe' | null>(null);
 
   const handleSetPin = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -384,15 +385,15 @@ export function SettingsView({
             </button>
             <button
               type="button"
-              onClick={onClearHistory}
-              className="flex h-9 items-center gap-1.5 rounded-lg border border-[var(--dv-border)] px-3 text-xs font-medium text-[var(--dv-text-muted)] hover:text-[var(--dv-text)]"
+              onClick={() => setConfirmAction('history')}
+              className="flex h-10 items-center gap-1.5 rounded-lg border border-[var(--dv-border)] px-3.5 text-xs font-medium text-[var(--dv-text-muted)] hover:text-[var(--dv-text)]"
             >
               Clear Reading History
             </button>
             <button
               type="button"
-              onClick={onWipeLibrary}
-              className="flex h-9 items-center gap-1.5 rounded-lg border border-rose-500/40 px-3 text-xs font-medium text-rose-500 hover:bg-rose-500/10"
+              onClick={() => setConfirmAction('wipe')}
+              className="flex h-10 items-center gap-1.5 rounded-lg border border-rose-500/40 px-3.5 text-xs font-medium text-rose-500 hover:bg-rose-500/10"
             >
               <Trash2 className="h-3.5 w-3.5" /> Wipe All Local Data
             </button>
@@ -436,6 +437,41 @@ export function SettingsView({
           </div>
         )}
       </section>
+
+      {confirmAction && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4 backdrop-blur-sm">
+          <div className="w-full max-w-md rounded-2xl border border-[var(--dv-border)] bg-[var(--dv-surface)] p-6">
+            <h3 className="font-display text-xl font-semibold text-[var(--dv-text)]">
+              {confirmAction === 'wipe' ? 'Wipe All Local Data?' : 'Clear Reading History?'}
+            </h3>
+            <p className="mt-2 text-sm text-[var(--dv-text-muted)]">
+              {confirmAction === 'wipe'
+                ? 'This will permanently remove all imported documents, annotations, bookmarks, collections, reading stats, and settings stored in this browser.'
+                : 'This will remove all locally recorded reading sessions and chart statistics. Your documents will stay safe.'}
+            </p>
+            <div className="mt-5 flex justify-end gap-2">
+              <button
+                type="button"
+                onClick={() => setConfirmAction(null)}
+                className="h-10 rounded-xl border border-[var(--dv-border)] px-4 text-sm text-[var(--dv-text-muted)] hover:text-[var(--dv-text)]"
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  if (confirmAction === 'wipe') onWipeLibrary();
+                  else onClearHistory();
+                  setConfirmAction(null);
+                }}
+                className="h-10 rounded-xl bg-rose-600 px-5 text-sm font-medium text-white hover:bg-rose-700"
+              >
+                {confirmAction === 'wipe' ? 'Wipe Everything' : 'Clear History'}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 }

@@ -111,6 +111,7 @@ export function LibraryView({
   const [showColForm, setShowColForm] = useState(false);
   const [isDragging, setIsDragging] = useState(false);
   const [batchCollectionId, setBatchCollectionId] = useState('');
+  const [confirmPermanentIds, setConfirmPermanentIds] = useState<string[] | null>(null);
 
   const trashedDocs = useMemo(() => documents.filter((d) => Boolean(d.deletedAt)), [documents]);
 
@@ -209,8 +210,8 @@ export function LibraryView({
       )}
 
       {/* Header & actions */}
-      <div className="flex flex-col gap-4 sm:flex-row sm:items-end sm:justify-between">
-        <div>
+      <div className="flex flex-col gap-4 lg:flex-row lg:items-end lg:justify-between">
+        <div className="min-w-0">
           <h1 className="font-display text-3xl font-semibold tracking-tight text-[var(--dv-text)]">
             {showTrash ? 'Trash' : 'Document Library'}
           </h1>
@@ -222,17 +223,17 @@ export function LibraryView({
           <button
             type="button"
             onClick={onTriggerImportFiles}
-            className="flex h-10 items-center gap-2 whitespace-nowrap rounded-xl bg-[var(--dv-accent)] px-4 text-sm font-medium text-white transition-colors hover:bg-[var(--dv-accent-hover)] dark:text-[#041C14]"
+            className="flex h-10 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-xl bg-[var(--dv-accent)] px-3 text-xs font-medium text-white transition-colors hover:bg-[var(--dv-accent-hover)] sm:gap-2 sm:px-4 sm:text-sm dark:text-[#041C14]"
           >
-            <FilePlus2 className="h-4 w-4" />
+            <FilePlus2 className="h-4 w-4 shrink-0" />
             Import Files
           </button>
           <button
             type="button"
             onClick={onTriggerImportFolder}
-            className="flex h-10 items-center gap-2 whitespace-nowrap rounded-xl border border-[var(--dv-border)] bg-[var(--dv-surface)] px-4 text-sm font-medium text-[var(--dv-text)] transition-colors hover:border-[var(--dv-accent)]"
+            className="flex h-10 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-xl border border-[var(--dv-border)] bg-[var(--dv-surface)] px-3 text-xs font-medium text-[var(--dv-text)] transition-colors hover:border-[var(--dv-accent)] sm:gap-2 sm:px-4 sm:text-sm"
           >
-            <FolderOpen className="h-4 w-4" />
+            <FolderOpen className="h-4 w-4 shrink-0" />
             Scan Folder
           </button>
           <button
@@ -241,13 +242,13 @@ export function LibraryView({
               setShowTrash((v) => !v);
               setSelectedIds(new Set());
             }}
-            className={`flex h-10 items-center gap-2 whitespace-nowrap rounded-xl border px-3.5 text-sm font-medium transition-colors ${
+            className={`flex h-10 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-xl border px-3 text-xs font-medium transition-colors sm:gap-2 sm:px-3.5 sm:text-sm ${
               showTrash
                 ? 'border-[var(--dv-gold)] bg-[var(--dv-gold-soft)] text-[var(--dv-gold)]'
                 : 'border-[var(--dv-border)] bg-[var(--dv-surface)] text-[var(--dv-text-muted)] hover:text-[var(--dv-text)]'
             }`}
           >
-            <Trash2 className="h-4 w-4" />
+            <Trash2 className="h-4 w-4 shrink-0" />
             Trash ({trashedDocs.length})
           </button>
         </div>
@@ -492,12 +493,12 @@ export function LibraryView({
               type="button"
               onClick={() => {
                 if (showTrash) {
-                  selectedIds.forEach((id) => onPermanentDeleteDoc(id));
+                  setConfirmPermanentIds(Array.from(selectedIds));
                 } else {
                   onSoftDeleteDocs(Array.from(selectedIds));
+                  setSelectedIds(new Set());
+                  setMultiSelectMode(false);
                 }
-                setSelectedIds(new Set());
-                setMultiSelectMode(false);
               }}
               className="flex h-9 items-center gap-1.5 rounded-lg border border-rose-500/40 px-3 text-xs font-medium text-rose-500 hover:bg-rose-500/10"
             >
@@ -602,7 +603,7 @@ export function LibraryView({
                         </button>
                         <button
                           type="button"
-                          onClick={() => onPermanentDeleteDoc(doc.id)}
+                          onClick={() => setConfirmPermanentIds([doc.id])}
                           className="flex items-center gap-1.5 text-xs font-medium text-rose-500 hover:underline"
                         >
                           <Trash2 className="h-3.5 w-3.5" /> Delete
@@ -726,7 +727,7 @@ export function LibraryView({
                             </button>
                             <button
                               type="button"
-                              onClick={() => onPermanentDeleteDoc(doc.id)}
+                              onClick={() => setConfirmPermanentIds([doc.id])}
                               className="rounded p-1.5 text-rose-500 hover:bg-rose-500/10"
                               title="Delete forever"
                             >
@@ -889,6 +890,42 @@ export function LibraryView({
                   Open Reader
                 </button>
               </div>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {confirmPermanentIds && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4 backdrop-blur-sm">
+          <div className="w-full max-w-md rounded-2xl border border-[var(--dv-border)] bg-[var(--dv-surface)] p-6">
+            <h3 className="font-display text-xl font-semibold text-[var(--dv-text)]">
+              Delete Permanently?
+            </h3>
+            <p className="mt-2 text-sm text-[var(--dv-text-muted)]">
+              {confirmPermanentIds.length === 1
+                ? 'This document and its bookmarks and annotations will be permanently deleted from local storage.'
+                : `These ${confirmPermanentIds.length} documents and their annotations will be permanently deleted from local storage.`}
+            </p>
+            <div className="mt-5 flex justify-end gap-2">
+              <button
+                type="button"
+                onClick={() => setConfirmPermanentIds(null)}
+                className="h-10 rounded-xl border border-[var(--dv-border)] px-4 text-sm text-[var(--dv-text-muted)] hover:text-[var(--dv-text)]"
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  confirmPermanentIds.forEach((id) => onPermanentDeleteDoc(id));
+                  setConfirmPermanentIds(null);
+                  setSelectedIds(new Set());
+                  setMultiSelectMode(false);
+                }}
+                className="h-10 rounded-xl bg-rose-600 px-5 text-sm font-medium text-white hover:bg-rose-700"
+              >
+                Delete Forever
+              </button>
             </div>
           </div>
         </div>

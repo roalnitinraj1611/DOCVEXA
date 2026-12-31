@@ -72,7 +72,7 @@ class DocvexaViewModel(
             }
             result.onSuccess { summary ->
                 val msg = if (summary.discovered == 0) {
-                    "No PDFs/docs found in this folder. Use 'Add' to pick files directly."
+                    "No PDFs/docs found in this folder. Use 'Import Files' to pick files directly."
                 } else {
                     "Added ${summary.added} · Skipped ${summary.skippedDuplicates} duplicates"
                 }

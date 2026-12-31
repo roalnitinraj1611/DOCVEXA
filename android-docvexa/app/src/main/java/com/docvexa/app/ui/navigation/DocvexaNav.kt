@@ -83,7 +83,7 @@ fun DocvexaNavHost(
                                 scope.launch { runCatching { pagerState.animateScrollToPage(index) } }
                             },
                             icon = { Icon(tab.icon, contentDescription = tab.label) },
-                            label = { Text(tab.label) }
+                            label = { Text(tab.label, maxLines = 1, softWrap = false) }
                         )
                     }
                 }
@@ -98,6 +98,7 @@ fun DocvexaNavHost(
             composable(DocvexaRoute.Main.route) {
                 HorizontalPager(
                     state = pagerState,
+                    userScrollEnabled = false,
                     modifier = Modifier.fillMaxSize(),
                     beyondViewportPageCount = 1
                 ) { page ->

@@ -132,8 +132,8 @@ export function HomeView({
         )}
         <div className="pointer-events-none absolute inset-0 bg-gradient-to-r from-[#FBFBF8]/95 via-[#F6F5F1]/90 to-[#F6F5F1]/55 dark:from-[#0B0E0D]/95 dark:via-[#0B0E0D]/78 dark:to-[#0B0E0D]/30" />
 
-        <div className="relative flex flex-col gap-6 p-6 sm:p-8 lg:flex-row lg:items-end lg:justify-between lg:p-10">
-          <div className="max-w-xl space-y-4">
+        <div className="relative flex flex-col gap-5 p-5 sm:p-8 xl:flex-row xl:items-end xl:justify-between xl:p-10">
+          <div className="min-w-0 flex-1 max-w-xl space-y-4">
             <p className="text-xs font-medium tracking-wider text-[var(--dv-gold)]">
               Read · Manage · Organize · Create
             </p>
@@ -146,7 +146,7 @@ export function HomeView({
 
             {/* Search bar */}
             <form onSubmit={handleSearchSubmit} className="flex flex-col gap-2.5 pt-1 sm:flex-row">
-              <div className="relative flex-1">
+              <div className="relative min-w-0 flex-1">
                 <Search className="pointer-events-none absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-[var(--dv-text-muted)] dark:text-white/50" />
                 <input
                   type="text"
@@ -165,21 +165,21 @@ export function HomeView({
             </form>
           </div>
 
-          <div className="flex flex-wrap items-center gap-2.5 shrink-0">
+          <div className="flex flex-wrap items-center gap-2.5">
             <button
               type="button"
               onClick={onTriggerImportFiles}
-              className="flex h-11 items-center gap-2 whitespace-nowrap rounded-xl border border-[var(--dv-border-strong)] bg-[var(--dv-surface)]/90 px-4 text-sm font-medium text-[var(--dv-text)] backdrop-blur-sm transition-colors hover:bg-[var(--dv-surface-alt)] dark:border-white/20 dark:bg-white/10 dark:text-white dark:hover:bg-white/18"
+              className="flex h-11 shrink-0 items-center gap-2 whitespace-nowrap rounded-xl border border-[var(--dv-border-strong)] bg-[var(--dv-surface)]/90 px-4 text-sm font-medium text-[var(--dv-text)] backdrop-blur-sm transition-colors hover:bg-[var(--dv-surface-alt)] dark:border-white/20 dark:bg-white/10 dark:text-white dark:hover:bg-white/18"
             >
-              <FilePlus2 className="h-4 w-4" />
+              <FilePlus2 className="h-4 w-4 shrink-0" />
               Import Files
             </button>
             <button
               type="button"
               onClick={onTriggerImportFolder}
-              className="flex h-11 items-center gap-2 whitespace-nowrap rounded-xl border border-[var(--dv-border)] bg-[var(--dv-surface-alt)]/90 px-4 text-sm font-medium text-[var(--dv-text)] backdrop-blur-sm transition-colors hover:border-[var(--dv-border-strong)] dark:border-white/15 dark:bg-black/35 dark:text-white/90 dark:hover:bg-white/10"
+              className="flex h-11 shrink-0 items-center gap-2 whitespace-nowrap rounded-xl border border-[var(--dv-border)] bg-[var(--dv-surface-alt)]/90 px-4 text-sm font-medium text-[var(--dv-text)] backdrop-blur-sm transition-colors hover:border-[var(--dv-border-strong)] dark:border-white/15 dark:bg-black/35 dark:text-white/90 dark:hover:bg-white/10"
             >
-              <FolderOpen className="h-4 w-4" />
+              <FolderOpen className="h-4 w-4 shrink-0" />
               Scan Folder
             </button>
           </div>

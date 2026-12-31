@@ -122,16 +122,29 @@ fun PdfReaderScreen(
     }
 
     val activity = context as? Activity
-    val tts = remember(context) {
+    var tts by remember(context) { mutableStateOf<TextToSpeech?>(null) }
+    var renderError by remember(doc?.id) { mutableStateOf<String?>(null) }
+
+    fun ensureTts(onReady: (TextToSpeech) -> Unit) {
+        val existing = tts
+        if (existing != null) {
+            onReady(existing)
+            return
+        }
         runCatching {
-            var engine: TextToSpeech? = null
-            engine = TextToSpeech(context) { status ->
+            var created: TextToSpeech? = null
+            created = TextToSpeech(context) { status ->
                 if (status == TextToSpeech.SUCCESS) {
-                    runCatching { engine?.language = Locale.getDefault() }
+                    runCatching { created?.language = Locale.getDefault() }
+                    created?.let { ready ->
+                        ContextCompat.getMainExecutor(context).execute {
+                            tts = ready
+                            onReady(ready)
+                        }
+                    }
                 }
             }
-            engine
-        }.getOrNull()
+        }
     }
 
     DisposableEffect(keepScreenOn, activity) {
@@ -217,7 +230,11 @@ fun PdfReaderScreen(
 
     LaunchedEffect(doc?.uri, pageIndex) {
         if (doc == null) return@LaunchedEffect
-        val uri = Uri.parse(doc.uri)
+        val uri = runCatching { Uri.parse(doc.uri) }.getOrNull()
+        if (uri == null) {
+            renderError = "Invalid file reference."
+            return@LaunchedEffect
+        }
         if (speaking) {
             runCatching { tts?.stop() }
             speaking = false
@@ -229,8 +246,8 @@ fun PdfReaderScreen(
         if (activePoints.isNotEmpty()) activePoints = emptyList()
         when (doc.category) {
             "pdf" -> {
-                // Keep a 4-page buffer around the active page; PdfPageItem renders directly into pageBitmaps
-                val staleKeys = pageBitmaps.keys.filter { (it - pageIndex).absoluteValue > 4 }
+                // Tight 2-page buffer around the active page to avoid OutOfMemoryError on 3-4GB devices
+                val staleKeys = pageBitmaps.keys.filter { (it - pageIndex).absoluteValue > 2 }
                 staleKeys.forEach { pageBitmaps.remove(it) }
                 viewModel.saveProgress(doc.id, pageIndex, doc.pageCount)
             }
@@ -238,15 +255,27 @@ fun PdfReaderScreen(
                 if (doc.extension in setOf("txt", "md", "csv")) {
                     textContent = withContext(Dispatchers.IO) {
                         runCatching {
-                            context.contentResolver.openInputStream(uri)?.bufferedReader()?.use { it.readText() }
+                            context.contentResolver.openInputStream(uri)?.use { stream ->
+                                val maxBytes = 512 * 1024
+                                val buf = ByteArray(maxBytes)
+                                var total = 0
+                                while (total < maxBytes) {
+                                    val r = stream.read(buf, total, maxBytes - total)
+                                    if (r <= 0) break
+                                    total += r
+                                }
+                                val text = String(buf, 0, total, Charsets.UTF_8)
+                                if (total == maxBytes) "$text\n\n[Preview capped at 512 KB to keep memory safe]" else text
+                            }
                         }.getOrNull() ?: "Unable to read text file."
                     }
                 }
             }
             "image" -> {
                 imageBitmap = withContext(Dispatchers.IO) {
-                    viewModel.pdfEngine.decodeSampledBitmap(uri, maxDimPx = 2048)
+                    runCatching { viewModel.pdfEngine.decodeSampledBitmap(uri, maxDimPx = 1600) }.getOrNull()
                 }
+                if (imageBitmap == null) renderError = "Unable to open this image. It may have been moved or removed."
             }
         }
     }
@@ -336,9 +365,11 @@ fun PdfReaderScreen(
                                 scale = 1f
                                 panOffset = Offset.Zero
                                 scope.launch {
-                                    val target = pageIndex.coerceIn(0, totalPages - 1)
-                                    if (horizontalMode) pagerState.scrollToPage(target)
-                                    else listState.scrollToItem(target)
+                                    val target = pageIndex.coerceIn(0, (totalPages - 1).coerceAtLeast(0))
+                                    runCatching {
+                                        if (horizontalMode) pagerState.scrollToPage(target)
+                                        else listState.scrollToItem(target)
+                                    }
                                 }
                             }) {
                                 Icon(
@@ -379,17 +410,19 @@ fun PdfReaderScreen(
                                             if (speaking) {
                                                 runCatching { tts?.stop() }
                                                 speaking = false
-                                            } else if (tts != null) {
+                                            } else {
                                                 scope.launch {
                                                     val pageNum = pageIndex + 1
                                                     val extracted = runCatching {
                                                         viewModel.pdfEngine.extractTextFromPdf(Uri.parse(doc.uri), pageNum, pageNum)
                                                     }.getOrDefault("")
                                                     if (extracted.isNotBlank()) {
-                                                        val ok = runCatching {
-                                                            tts.speak(extracted.take(3500), TextToSpeech.QUEUE_FLUSH, null, "docvexa_pdf_tts")
-                                                        }.isSuccess
-                                                        speaking = ok
+                                                        ensureTts { engine ->
+                                                            val ok = runCatching {
+                                                                engine.speak(extracted.take(3500), TextToSpeech.QUEUE_FLUSH, null, "docvexa_pdf_tts")
+                                                            }.isSuccess
+                                                            speaking = ok
+                                                        }
                                                     }
                                                 }
                                             }
@@ -522,8 +555,10 @@ fun PdfReaderScreen(
                                         scale = 1f
                                         panOffset = Offset.Zero
                                         scope.launch {
-                                            if (horizontalMode) pagerState.animateScrollToPage(target)
-                                            else listState.animateScrollToItem(target)
+                                            runCatching {
+                                                if (horizontalMode) pagerState.animateScrollToPage(target)
+                                                else listState.animateScrollToItem(target)
+                                            }
                                         }
                                     }
                                 ) { Text("Prev", maxLines = 1, softWrap = false) }
@@ -556,8 +591,10 @@ fun PdfReaderScreen(
                                         scale = 1f
                                         panOffset = Offset.Zero
                                         scope.launch {
-                                            if (horizontalMode) pagerState.animateScrollToPage(target)
-                                            else listState.animateScrollToItem(target)
+                                            runCatching {
+                                                if (horizontalMode) pagerState.animateScrollToPage(target)
+                                                else listState.animateScrollToItem(target)
+                                            }
                                         }
                                     }
                                 ) { Text("Next", maxLines = 1, softWrap = false) }
@@ -579,6 +616,11 @@ fun PdfReaderScreen(
         ) {
             when {
                 doc == null -> Text("Document not found.", color = fg)
+                renderError != null -> Text(
+                    renderError ?: "Unable to open this file.",
+                    color = fg,
+                    modifier = Modifier.padding(24.dp)
+                )
                 doc.category == "pdf" -> {
                     val isZoomed = scale > 1.05f
                     if (horizontalMode) {
@@ -865,13 +907,15 @@ fun PdfReaderScreen(
                                     if (speaking) {
                                         runCatching { tts?.stop() }
                                         speaking = false
-                                    } else if (tts != null) {
+                                    } else {
                                         val sample = bodyText.take(3500)
                                         if (sample.isNotBlank()) {
-                                            val ok = runCatching {
-                                                tts.speak(sample, TextToSpeech.QUEUE_FLUSH, null, "docvexa_tts")
-                                            }.isSuccess
-                                            speaking = ok
+                                            ensureTts { engine ->
+                                                val ok = runCatching {
+                                                    engine.speak(sample, TextToSpeech.QUEUE_FLUSH, null, "docvexa_tts")
+                                                }.isSuccess
+                                                speaking = ok
+                                            }
                                         }
                                     }
                                 }) { Text(if (speaking) "Stop" else "Read Aloud") }
@@ -956,11 +1000,13 @@ fun PdfReaderScreen(
                 TextButton(onClick = {
                     val p = jumpInput.toIntOrNull()
                     if (p != null && p in 1..doc.pageCount) {
-                        val target = p - 1
+                        val target = (p - 1).coerceIn(0, (totalPages - 1).coerceAtLeast(0))
                         pageIndex = target
                         scope.launch {
-                            if (horizontalMode) pagerState.scrollToPage(target)
-                            else listState.scrollToItem(target)
+                            runCatching {
+                                if (horizontalMode) pagerState.scrollToPage(target)
+                                else listState.scrollToItem(target)
+                            }
                         }
                     }
                     showJumpDialog = false
@@ -1003,7 +1049,9 @@ private fun PdfPageItem(
     val latestScale by rememberUpdatedState(scale)
     LaunchedEffect(docUri, pIdx) {
         if (pageBitmaps[pIdx] == null) {
-            viewModel.pdfEngine.renderPage(Uri.parse(docUri), pIdx, targetWidthPx = 1440)?.let { bmp ->
+            runCatching {
+                viewModel.pdfEngine.renderPage(Uri.parse(docUri), pIdx, targetWidthPx = 1200)
+            }.getOrNull()?.let { bmp ->
                 pageBitmaps[pIdx] = bmp
             }
         }
@@ -1014,9 +1062,11 @@ private fun PdfPageItem(
             return@LaunchedEffect
         }
         if (activeZoom > 1.35f) {
-            delay(180)
-            val targetW = (1440f * activeZoom.coerceAtMost(2.2f)).toInt().coerceIn(1600, 2800)
-            viewModel.pdfEngine.renderPage(Uri.parse(docUri), pIdx, targetWidthPx = targetW)?.let { crisp ->
+            delay(200)
+            val targetW = (1200f * activeZoom.coerceAtMost(1.9f)).toInt().coerceIn(1440, 2200)
+            runCatching {
+                viewModel.pdfEngine.renderPage(Uri.parse(docUri), pIdx, targetWidthPx = targetW)
+            }.getOrNull()?.let { crisp ->
                 hiResBitmap = crisp
             }
         }

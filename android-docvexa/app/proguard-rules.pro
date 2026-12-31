@@ -28,3 +28,11 @@
 -dontwarn java.awt.**
 -dontwarn javax.imageio.**
 -dontwarn java.nio.file.**
+
+# Preserve Kotlin metadata, ViewModels, and readable line numbers for offline crash logs
+-keepattributes *Annotation*,Signature,InnerClasses,EnclosingMethod,SourceFile,LineNumberTable
+-keep class kotlin.Metadata { *; }
+-keep class com.docvexa.app.ui.viewmodel.** { *; }
+-keep class com.docvexa.app.DocvexaApp { *; }
+-keep class com.docvexa.app.MainActivity { *; }
+

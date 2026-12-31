@@ -129,7 +129,7 @@ export function AnalyticsView({
             {formatDuration(metrics.totalSec)}
           </p>
         </div>
-        <div className="p-5">
+        <div className="col-span-2 p-5 sm:col-span-1">
           <p className="text-xs text-[var(--dv-text-muted)]">Streak</p>
           <p className="mt-1.5 font-mono-num text-2xl font-semibold text-[var(--dv-gold)]">
             {metrics.streak} {metrics.streak === 1 ? 'day' : 'days'}

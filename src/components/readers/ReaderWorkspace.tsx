@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import {
   AnnotationRecord,
   AppSettings,
@@ -53,7 +53,32 @@ export function ReaderWorkspace({
   const [blob, setBlob] = useState<ArrayBuffer | null>(null);
   const [loadErr, setLoadErr] = useState<string | null>(null);
 
-  // Active reading session timer (pauses when tab hidden or blurred!)
+  const docRef = useRef<DocumentRecord>(doc);
+  docRef.current = doc;
+
+  const onUpdateDocRef = useRef(onUpdateDoc);
+  onUpdateDocRef.current = onUpdateDoc;
+
+  const onRecordSessionRef = useRef(onRecordSession);
+  onRecordSessionRef.current = onRecordSession;
+
+  const pendingDocSaveRef = useRef<DocumentRecord | null>(null);
+  const saveTimerRef = useRef<number | null>(null);
+
+  const flushPendingSave = useCallback(() => {
+    if (saveTimerRef.current !== null) {
+      window.clearTimeout(saveTimerRef.current);
+      saveTimerRef.current = null;
+    }
+    const pending = pendingDocSaveRef.current;
+    if (pending) {
+      pendingDocSaveRef.current = null;
+      void db.updateDocument(pending);
+      onUpdateDocRef.current(pending);
+    }
+  }, []);
+
+  // Active reading session timer (pauses when tab hidden or blurred)
   const sessionStartRef = useRef<number>(Date.now());
   const accumulatedSecRef = useRef<number>(0);
   const lastTickRef = useRef<number>(Date.now());
@@ -82,12 +107,13 @@ export function ReaderWorkspace({
     };
   }, [doc.id]);
 
-  // Track active reading time only when tab is visible
+  // Flush debounced progress & record reading session when leaving doc
   useEffect(() => {
+    const activeDoc = docRef.current;
     sessionStartRef.current = Date.now();
     lastTickRef.current = Date.now();
     accumulatedSecRef.current = 0;
-    pagesTouchedRef.current = new Set([doc.currentPage || 1]);
+    pagesTouchedRef.current = new Set([activeDoc.currentPage || 1]);
 
     const flushDelta = () => {
       const now = Date.now();
@@ -101,6 +127,7 @@ export function ReaderWorkspace({
     const interval = window.setInterval(flushDelta, 5000);
     const onVis = () => {
       flushDelta();
+      if (document.hidden) flushPendingSave();
       lastTickRef.current = Date.now();
     };
     document.addEventListener('visibilitychange', onVis);
@@ -112,14 +139,15 @@ export function ReaderWorkspace({
       document.removeEventListener('visibilitychange', onVis);
       window.removeEventListener('blur', onVis);
       window.removeEventListener('focus', onVis);
+      flushPendingSave();
       flushDelta();
       const durationSec = Math.round(accumulatedSecRef.current);
       if (durationSec >= 5) {
-        onRecordSession({
+        onRecordSessionRef.current({
           id: makeId('ses'),
-          documentId: doc.id,
-          documentTitle: doc.title,
-          category: doc.category,
+          documentId: activeDoc.id,
+          documentTitle: activeDoc.title,
+          category: activeDoc.category,
           startedAt: sessionStartRef.current,
           endedAt: Date.now(),
           durationSec,
@@ -127,26 +155,42 @@ export function ReaderWorkspace({
         });
       }
     };
-  }, [doc.id]);
+  }, [doc.id, flushPendingSave]);
 
-  const handleProgress = (pageOrChapterIndex: number, total: number, isChapter = false) => {
+  const handleProgress = useCallback((pageOrChapterIndex: number, total: number, isChapter = false) => {
+    const current = docRef.current;
     pagesTouchedRef.current.add(isChapter ? pageOrChapterIndex + 1 : pageOrChapterIndex);
     const progress = isChapter
       ? (pageOrChapterIndex + 1) / Math.max(1, total)
       : pageOrChapterIndex / Math.max(1, total);
-    onUpdateDoc({
-      ...doc,
+    const nextDoc: DocumentRecord = {
+      ...current,
       pageCount: total,
       currentPage: isChapter ? pageOrChapterIndex + 1 : pageOrChapterIndex,
-      currentChapter: isChapter ? pageOrChapterIndex : doc.currentChapter,
+      currentChapter: isChapter ? pageOrChapterIndex : current.currentChapter,
       scrollProgress: Math.max(0, Math.min(1, progress)),
       lastOpenedAt: Date.now(),
-    });
-  };
+    };
+    docRef.current = nextDoc;
+    pendingDocSaveRef.current = nextDoc;
+
+    if (saveTimerRef.current !== null) {
+      window.clearTimeout(saveTimerRef.current);
+    }
+    saveTimerRef.current = window.setTimeout(() => {
+      saveTimerRef.current = null;
+      const pending = pendingDocSaveRef.current;
+      if (pending) {
+        pendingDocSaveRef.current = null;
+        void db.updateDocument(pending);
+        onUpdateDocRef.current(pending);
+      }
+    }, 400);
+  }, []);
 
   if (loadErr) {
     return (
-      <div className="flex h-screen items-center justify-center bg-[var(--dv-canvas)] p-6">
+      <div className="flex h-[100dvh] items-center justify-center bg-[var(--dv-canvas)] p-6">
         <div className="max-w-md rounded-2xl border border-rose-500/30 bg-[var(--dv-surface)] p-8 text-center">
           <h2 className="font-display text-xl font-semibold text-[var(--dv-text)]">
             File Unavailable
@@ -155,7 +199,7 @@ export function ReaderWorkspace({
           <button
             type="button"
             onClick={onClose}
-            className="mt-5 h-10 rounded-xl bg-[var(--dv-accent)] px-5 text-sm font-medium text-white dark:text-[#041C14]"
+            className="mt-5 h-11 rounded-xl bg-[var(--dv-accent)] px-5 text-sm font-medium text-white dark:text-[#041C14]"
           >
             Back to Library
           </button>
@@ -166,7 +210,7 @@ export function ReaderWorkspace({
 
   if (!blob) {
     return (
-      <div className="flex h-screen items-center justify-center bg-[var(--dv-canvas)] text-sm text-[var(--dv-text-muted)]">
+      <div className="flex h-[100dvh] items-center justify-center bg-[var(--dv-canvas)] text-sm text-[var(--dv-text-muted)]">
         Opening {doc.title}…
       </div>
     );
@@ -184,7 +228,10 @@ export function ReaderWorkspace({
         annotations={docAnnotations}
         initialTheme={settings.defaultReaderTheme}
         initialMode={settings.defaultPdfMode}
-        onBack={onClose}
+        onBack={() => {
+          flushPendingSave();
+          onClose();
+        }}
         onProgress={(p, t) => handleProgress(p, t, false)}
         onAddBookmark={onAddBookmark}
         onDeleteBookmark={onDeleteBookmark}
@@ -203,7 +250,10 @@ export function ReaderWorkspace({
         data={blob}
         bookmarks={docBookmarks}
         settings={settings}
-        onBack={onClose}
+        onBack={() => {
+          flushPendingSave();
+          onClose();
+        }}
         onProgress={(c, t) => handleProgress(c, t, true)}
         onAddBookmark={onAddBookmark}
         onDeleteBookmark={onDeleteBookmark}
@@ -217,7 +267,10 @@ export function ReaderWorkspace({
       <OfficeReader
         doc={doc}
         data={blob}
-        onBack={onClose}
+        onBack={() => {
+          flushPendingSave();
+          onClose();
+        }}
         onProgress={(p, t) => handleProgress(p, t, false)}
       />
     );
@@ -228,7 +281,10 @@ export function ReaderWorkspace({
       doc={doc}
       data={blob}
       initialTheme={settings.defaultReaderTheme}
-      onBack={onClose}
+      onBack={() => {
+        flushPendingSave();
+        onClose();
+      }}
       onPrevDoc={onPrevDoc}
       onNextDoc={onNextDoc}
       onToast={onToast}
